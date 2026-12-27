@@ -59,7 +59,7 @@ class DashboardPage extends StatelessWidget {
                 children: [
                   _DashboardHeader(
                     driveConnected: store.driveConnected,
-                    onCloudTap: () => onNavigate(3),
+                    onCloudTap: () => onNavigate(2),
                   ),
                   const SizedBox(height: 20),
                   AnimatedEntrance(child: _HeroProgressCard(store: store)),
@@ -79,8 +79,8 @@ class DashboardPage extends StatelessWidget {
                         const SizedBox(width: 10),
                         Expanded(
                           child: _QuickAction(
-                            icon: Icons.sync_rounded,
-                            label: 'Accounts',
+                            icon: Icons.cloud_sync_rounded,
+                            label: 'Account',
                             accent: palette.accent2,
                             onTap: () => onNavigate(2),
                           ),
@@ -104,7 +104,7 @@ class DashboardPage extends StatelessWidget {
                       child: EmptyState(
                         icon: Icons.auto_awesome_rounded,
                         title: 'Your collection starts here',
-                        message: 'Add games manually, connect Steam or RetroAchievements, or import a Novium snapshot to bring your library with you.',
+                        message: 'Add games manually, sync your library with Google Drive, or import a Novium snapshot to bring your collection with you.',
                         actions: [
                           NoviumButton(
                             label: 'Add a game',
@@ -112,7 +112,7 @@ class DashboardPage extends StatelessWidget {
                             onPressed: () => _openAdd(context),
                           ),
                           NoviumButton(
-                            label: 'Connect accounts',
+                            label: 'Google Drive sync',
                             icon: Icons.cloud_sync_rounded,
                             variant: NoviumButtonVariant.secondary,
                             onPressed: () => onNavigate(2),

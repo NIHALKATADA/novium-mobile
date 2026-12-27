@@ -2,8 +2,9 @@
 
 A standalone **Flutter** game & achievement tracker for Android and iOS, with a
 web preview build for quickly testing on Windows. It is the mobile companion to
-desktop Novium: track PC/console accounts **and** manual/Android/emulator games,
-then back up to your own Google Drive or move data with JSON snapshots.
+desktop Novium: sign in once with Google, track PC/console and
+manual/Android/emulator games, then back up to your own Google Drive or move
+data with JSON snapshots.
 
 Design language: obsidian OLED surfaces, violet/cyan accents, five accent
 palettes, spring-free ease-out motion, animated completion rings and coverage
@@ -18,14 +19,11 @@ for 60/120 Hz displays.
 - **Game detail** — status, playtime logging, interactive rating, notes, tags,
   live achievement checklist with filters, rarity/points/unlock dates, manual
   achievement editor and optional cover URLs.
-- **Accounts**
-  - **Steam (live sync)** — imports owned games, playtime and achievements from
-    the official Steam Web API. Needs a SteamID64 and Web API key.
-  - **RetroAchievements (live sync)** — imports completion progress, console
-    names, box art, playtime and achievement checklists from the official API.
-  - **Epic Games / PlayStation / Xbox (manual profile links)** — those
-    platforms do not offer public third-party achievement APIs, so profiles are
-    linked for reference and games are tracked manually.
+- **Account (Google only)** — one Google sign-in powers the whole app. There
+  are no per-platform logins or API-key forms for Steam, RetroAchievements,
+  Epic, PlayStation or Xbox; platform names are tags on games. PC/console
+  libraries arrive from desktop Novium through the Google Drive snapshot, and
+  mobile/emulator games can be added manually on the phone.
 - **Google Drive sync** — stores one `novium-sync.json` snapshot in the private
   Google Drive `appDataFolder` (`drive.appdata` scope only; not the rest of
   Drive). Back up, restore-merge or restore-replace from any signed-in device.
@@ -34,8 +32,8 @@ for 60/120 Hz displays.
   and dashboard summary). The importer also reads desktop
   `dashboard-summary.json`, config lists and combined desktop export bundles.
 - **Demo library** — one tap to load a sample collection for exploring the UI.
-- **Privacy** — API keys are stored only in on-device preferences and are
-  stripped from snapshots and Drive uploads.
+- **Privacy** — no platform credentials are stored or requested in the app;
+  snapshots and Drive uploads never include API keys.
 
 ## Project layout
 
@@ -49,7 +47,7 @@ lib/
     state/                  # AppStore (ChangeNotifier) + StoreScope
     theme/                  # Novium palette, theme, platform styles
   ui/
-    features/               # dashboard, library, game, accounts, settings, shell
+    features/               # dashboard, library, game, account, cloud, settings, shell
     widgets/                # cards, covers, progress ring, sheets, toasts
 test/                       # model, snapshot, service, store and widget tests
 ```
@@ -72,37 +70,29 @@ Web preview with sample data:
 flutter build web --dart-define=NOVIUM_DEMO=true
 ```
 
-## Steam setup
+## Platform data & desktop sync
 
-1. Open <https://steamcommunity.com/dev/apikey> and create a Web API key.
-2. Find your 17-digit SteamID64 (for example via Steam profile → copy profile
-   URL and a SteamID lookup).
-3. Make sure **Profile → Privacy Settings → Game details** is Public, otherwise
-   Steam returns no library or achievement data.
-4. In Novium Mobile: **Accounts → Steam → enter SteamID64 + API key → Save &
-   sync**.
+Novium Mobile deliberately has **one login: Google**. It does not ask for
+Steam, RetroAchievements, Epic, PlayStation or Xbox credentials, and platform
+names are stored as tags on games.
 
-Library sync imports every owned game and refreshes achievements for up to the
-8 most-played games per sync. Use **Refresh from Steam** on a game page for any
-other title. Playtime and current unlocks are merged without overwriting local
-notes, rating or tags.
-
-## RetroAchievements setup
-
-1. Copy your Web API key from <https://retroachievements.org/settings>.
-2. In Novium Mobile: **Accounts → RetroAchievements → enter username + Web API
-   key → Save & sync**.
-
-Progress imports every game in your completion list and loads full achievement
-checklists for up to the 8 most recently played / awarded games per sync. Use
-**Refresh from RetroAchievements** on a game page for others.
+- **PC / console libraries** — desktop Novium collects Steam, Epic, PlayStation,
+  Xbox, Nintendo and RetroAchievements data. Export a Novium snapshot or sync
+  desktop Novium to Google Drive, then **Import snapshot** or **Restore** on the
+  phone.
+- **Mobile & emulator games** — tap **+** anywhere in the app to add a game with
+  its platform, status, playtime, rating, notes, tags and achievements.
+- **Legacy account metadata** — snapshots remain desktop-compatible and may
+  carry non-secret account entries; they are preserved on import/export but no
+  credentials are shown, edited or uploaded.
 
 ## Google Drive sync setup
 
 Google Sign-In needs a Google Cloud OAuth client for this app. This is a one-time
 setup and does not require a backend server.
 
-1. Create a project at <https://console.cloud.google.com>.
+1. Reuse an existing Google Cloud project or create one at
+   <https://console.cloud.google.com>.
 2. Enable **Google Drive API** and configure the **OAuth consent screen**
    (External / Testing is fine; add your own Google account as a test user).
 3. Create OAuth clients:
@@ -113,9 +103,9 @@ setup and does not require a backend server.
      Android (`google_sign_in` requirement).
    - **iOS** (optional): bundle `com.novium.noviumMobile`. Add its reversed
      client ID URL scheme to `ios/Runner/Info.plist` and `GIDClientID`.
-4. Paste the **Web client ID** as *Web / Server OAuth Client ID* in **Settings →
-   Cloud sync → Set up Google Drive** (and optionally the iOS client ID). You
-   can also bake them at build time:
+4. Paste the **Web client ID** as *Web / Server OAuth Client ID* in **Account →
+   Set up Google Drive** (or **Settings → Cloud sync → Set up Google Drive**),
+   and optionally the iOS client ID. You can also bake them at build time:
 
 ```powershell
 flutter build apk --release `
@@ -123,9 +113,10 @@ flutter build apk --release `
   --dart-define=GOOGLE_CLIENT_ID=1234567890-yyyy.apps.googleusercontent.com
 ```
 
-5. Connect Google Drive in **Settings → Cloud sync**. **Sync now** uploads a
-   snapshot; **Restore** merges or replaces from Drive. The web preview cannot
-   open interactive Google Sign-In popups, so use export/import JSON there.
+5. In **Account** (or **Settings → Cloud sync**), tap **Sign in with Google**.
+   **Sync now** uploads a snapshot; **Restore** merges or replaces from Drive.
+   The web preview cannot open interactive Google Sign-In popups, so use
+   export/import JSON there.
 
 The app only requests `https://www.googleapis.com/auth/drive.appdata`, so it can
 see only its own hidden `appDataFolder` file (`novium-sync.json`).

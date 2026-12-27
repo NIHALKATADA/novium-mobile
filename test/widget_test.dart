@@ -2,16 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:novium_mobile/app.dart';
 import 'package:novium_mobile/core/models/game.dart';
+import 'package:novium_mobile/core/services/google_drive_service.dart';
 import 'package:novium_mobile/core/services/key_value_store.dart';
 import 'package:novium_mobile/core/services/steam_service.dart';
 import 'package:novium_mobile/core/state/app_store.dart';
 import 'package:novium_mobile/ui/features/game/game_detail_page.dart';
 import 'package:novium_mobile/ui/features/library/library_page.dart';
 import 'package:novium_mobile/ui/widgets/game_card.dart';
-import 'package:novium_mobile/ui/widgets/sheet_scaffold.dart';
 
-Future<AppStore> _buildStore({bool seedDemo = false}) async {
-  final store = AppStore(storage: MemoryKeyValueStore(), steam: SteamService());
+Future<AppStore> _buildStore({
+  bool seedDemo = false,
+  GoogleDriveService? drive,
+}) async {
+  final store = AppStore(
+    storage: MemoryKeyValueStore(),
+    steam: SteamService(),
+    drive: drive,
+  );
   await store.init();
   if (seedDemo) {
     await store.loadDemoData();
@@ -32,7 +39,7 @@ void main() {
     expect(find.text('NOVIUM'), findsOneWidget);
     expect(find.text('Your collection starts here'), findsOneWidget);
     expect(find.text('Load demo library'), findsOneWidget);
-    expect(find.text('Connect accounts'), findsOneWidget);
+    expect(find.text('Google Drive sync'), findsOneWidget);
   });
 
   testWidgets('demo library navigates to detail and toggles achievements', (
@@ -83,16 +90,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.gameById('demo_hades')!.unlockedAchievements, before + 1);
 
-    // Go back to library and accounts tab.
+    // Go back to library and the Account tab (Google sign-in only).
     await tester.tap(find.byTooltip('Back').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('nav-accounts')));
+    await tester.tap(find.byKey(const ValueKey('nav-account')));
     await tester.pumpAndSettle();
-    expect(find.text('Sync all live accounts'), findsOneWidget);
+    expect(find.text('One login, every platform'), findsOneWidget);
+    expect(find.text('Set up Google Drive'), findsOneWidget);
+    expect(find.text('Sign in with Google'), findsNothing);
+    expect(find.text('Sync all live accounts'), findsNothing);
     expect(find.text('Link Steam'), findsNothing);
     expect(find.text('Steam'), findsWidgets);
 
-    // Settings tab shows appearance options.
+    // Settings tab shows appearance options and cloud sync.
     await tester.tap(find.byKey(const ValueKey('nav-settings')));
     await tester.pumpAndSettle();
     expect(find.text('Appearance'), findsOneWidget);
@@ -150,7 +160,7 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const ValueKey('nav-accounts')));
+        await tester.tap(find.byKey(const ValueKey('nav-account')));
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const ValueKey('nav-settings')));
@@ -172,49 +182,137 @@ void main() {
     },
   );
 
-  testWidgets('account linking sheet works on a narrow phone', (tester) async {
-    tester.view.physicalSize = const Size(360, 640);
+  testWidgets(
+    'account tab opens Google OAuth setup sheet and saves client IDs',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final store = await _buildStore();
+      await store.updateSettings(
+        store.settings.copyWith(
+          driveServerClientId: 'old-server.apps.googleusercontent.com',
+        ),
+      );
+      await tester.pumpWidget(NoviumApp(store: store));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-account')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sign in with Google'), findsOneWidget);
+      expect(find.text('Edit OAuth client IDs'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Edit OAuth client IDs'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit OAuth client IDs'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Google Drive OAuth setup'), findsOneWidget);
+      final serverField = find.byKey(const ValueKey('oauth-server-client-id'));
+      final clientField = find.byKey(const ValueKey('oauth-client-id'));
+      expect(serverField, findsOneWidget);
+      expect(clientField, findsOneWidget);
+      expect(
+        find.textContaining('One-time Google Cloud setup'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(serverField, '123-new.apps.googleusercontent.com');
+      await tester.ensureVisible(clientField);
+      await tester.pumpAndSettle();
+      await tester.enterText(clientField, '456-ios.apps.googleusercontent.com');
+      await tester.tap(find.text('Save OAuth settings'));
+      await tester.pumpAndSettle();
+
+      expect(
+        store.settings.driveServerClientId,
+        '123-new.apps.googleusercontent.com',
+      );
+      expect(
+        store.settings.driveClientId,
+        '456-ios.apps.googleusercontent.com',
+      );
+      expect(find.text('Google Drive OAuth setup'), findsNothing);
+      expect(find.text('Sign in with Google'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Sign in with Google connects the single Google account', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    final store = await _buildStore();
+    final drive = GoogleDriveService(
+      accountProvider: ({required bool interactive}) async =>
+          const DriveAccountInfo(
+            email: 'player@gmail.com',
+            displayName: 'Player',
+          ),
+    );
+    final store = await _buildStore(drive: drive);
+    await store.updateSettings(
+      store.settings.copyWith(
+        driveServerClientId: '123-web.apps.googleusercontent.com',
+      ),
+    );
     await tester.pumpWidget(NoviumApp(store: store));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('nav-accounts')));
+    await tester.tap(find.byKey(const ValueKey('nav-account')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Link account'));
+    expect(find.text('Sign in with Google'), findsOneWidget);
+    await tester.tap(find.text('Sign in with Google'));
     await tester.pumpAndSettle();
-    expect(find.text('Link an account'), findsOneWidget);
 
-    final steamTile = find.descendant(
-      of: find.byType(NoviumSheet),
-      matching: find.text('Steam'),
-    );
-    await tester.tap(steamTile.first);
-    await tester.pumpAndSettle();
-    expect(find.text('Link Steam'), findsOneWidget);
+    expect(store.driveConnected, isTrue);
+    expect(store.settings.driveEmail, 'player@gmail.com');
+    expect(find.text('CONNECTED'), findsOneWidget);
+    expect(find.text('Sync now'), findsOneWidget);
+    expect(find.text('Restore'), findsOneWidget);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('account-identifier')),
-      '76561198000000000',
-    );
-    await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('account-api-key')),
-      120,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(find.text('STEAM WEB API KEY'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey('account-api-key')),
-      'TEST-KEY',
-    );
+    // Let the confirmation toast expire before the test ends.
+    await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Back'));
-    await tester.pumpAndSettle();
-    expect(find.text('Link an account'), findsOneWidget);
-    await tester.tap(find.byTooltip('Close').first);
-    await tester.pumpAndSettle();
-    expect(find.text('Accounts'), findsWidgets);
   });
+
+  testWidgets(
+    'account tab renders connected Google Drive controls at phone and tablet sizes',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      for (final size in const [
+        Size(360, 640),
+        Size(430, 932),
+        Size(1280, 900),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        final store = await _buildStore(seedDemo: true);
+        await store.updateSettings(
+          store.settings.copyWith(
+            driveEmail: 'player@gmail.com',
+            lastDriveSyncMessage: 'Backed up 6 games to Google Drive',
+            lastDriveSyncAt: DateTime.utc(2026, 12, 27, 12, 30),
+          ),
+        );
+        await tester.pumpWidget(NoviumApp(store: store));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('nav-account')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('CONNECTED'), findsOneWidget);
+        expect(find.text('player@gmail.com'), findsOneWidget);
+        expect(find.text('Sync now'), findsOneWidget);
+        expect(find.text('Restore'), findsOneWidget);
+        expect(find.text('Disconnect'), findsOneWidget);
+        expect(find.text('Sign in with Google'), findsNothing);
+        expect(find.text('Link account'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      }
+    },
+  );
 }

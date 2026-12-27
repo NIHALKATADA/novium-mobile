@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/novium_theme.dart';
 import '../../widgets/page_heading.dart';
-import '../accounts/accounts_page.dart';
+import '../accounts/account_page.dart';
 import '../dashboard/dashboard_page.dart';
 import '../game/add_edit_game_sheet.dart';
 import '../library/library_page.dart';
@@ -48,7 +48,7 @@ class _HomeShellState extends State<HomeShell> {
     final pages = [
       DashboardPage(onNavigate: _goTo),
       const LibraryPage(),
-      const AccountsPage(),
+      const AccountPage(),
       const SettingsPage(),
     ];
 
@@ -208,9 +208,9 @@ class _BottomNav extends StatelessWidget {
             ),
             Expanded(
               child: _NavItem(
-                key: const ValueKey('nav-accounts'),
+                key: const ValueKey('nav-account'),
                 icon: Icons.cloud_sync_rounded,
-                label: 'Accounts',
+                label: 'Account',
                 selected: index == 2,
                 onTap: () => onSelect(2),
               ),
@@ -392,9 +392,9 @@ class _SideRail extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           _RailItem(
-            key: const ValueKey('nav-accounts'),
+            key: const ValueKey('nav-account'),
             icon: Icons.cloud_sync_rounded,
-            label: 'Accounts',
+            label: 'Account',
             selected: index == 2,
             onTap: () => onSelect(2),
           ),
