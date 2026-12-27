@@ -1,0 +1,434 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:novium_mobile/core/models/account.dart';
+import 'package:novium_mobile/core/models/game.dart';
+import 'package:novium_mobile/core/services/google_drive_service.dart';
+import 'package:novium_mobile/core/services/key_value_store.dart';
+import 'package:novium_mobile/core/services/snapshot_codec.dart';
+import 'package:novium_mobile/core/services/steam_service.dart';
+import 'package:novium_mobile/core/state/app_store.dart';
+
+MockClient _steamMock() {
+  return MockClient((request) async {
+    final path = request.url.path;
+    if (path.contains('GetPlayerSummaries')) {
+      return http.Response(
+        jsonEncode({
+          'response': {
+            'players': [
+              {
+                'steamid': '76561198000000000',
+                'personaname': 'Nihal',
+                'profileurl': 'https://steamcommunity.com/id/nihal',
+              },
+            ],
+          },
+        }),
+        200,
+      );
+    }
+    if (path.contains('GetOwnedGames')) {
+      return http.Response(
+        jsonEncode({
+          'response': {
+            'game_count': 2,
+            'games': [
+              {'appid': 1145360, 'name': 'Hades', 'playtime_forever': 120},
+              {'appid': 367520, 'name': 'Hollow Knight', 'playtime_forever': 0},
+            ],
+          },
+        }),
+        200,
+      );
+    }
+    if (path.contains('GetSchemaForGame')) {
+      return http.Response(
+        jsonEncode({
+          'game': {
+            'availableGameStats': {
+              'achievements': [
+                {
+                  'name': 'ACH_1',
+                  'displayName': 'Escape',
+                  'description': 'Clear a run',
+                  'hidden': 0,
+                },
+                {
+                  'name': 'ACH_2',
+                  'displayName': 'Epilogue',
+                  'description': 'Finish the story',
+                  'hidden': 0,
+                },
+              ],
+            },
+          },
+        }),
+        200,
+      );
+    }
+    if (path.contains('GetPlayerAchievements')) {
+      return http.Response(
+        jsonEncode({
+          'playerstats': {
+            'achievements': [
+              {'apiname': 'ACH_1', 'achieved': 1, 'unlocktime': 1767225600},
+              {'apiname': 'ACH_2', 'achieved': 0, 'unlocktime': 0},
+            ],
+          },
+        }),
+        200,
+      );
+    }
+    if (path.contains('GetGlobalAchievementPercentagesForApp')) {
+      return http.Response(
+        jsonEncode({
+          'achievementpercentages': {
+            'achievements': [
+              {'name': 'ACH_1', 'percent': 55.5},
+            ],
+          },
+        }),
+        200,
+      );
+    }
+    return http.Response('{}', 404);
+  });
+}
+
+void main() {
+  test('local mutations update stats and persist across restarts', () async {
+    final storage = MemoryKeyValueStore();
+    final store = AppStore(
+      storage: storage,
+      steam: SteamService(client: _steamMock()),
+    );
+    await store.init();
+    expect(store.hydrated, isTrue);
+    expect(store.games, isEmpty);
+
+    final now = DateTime.utc(2026, 1, 1);
+    final game = Game(
+      id: 'g1',
+      title: 'Hades',
+      platform: GamePlatform.steam,
+      status: GameStatus.backlog,
+      addedAt: now,
+      updatedAt: now,
+      achievements: const [
+        Achievement(id: 'a1', name: 'Escape'),
+        Achievement(id: 'a2', name: 'Epilogue'),
+      ],
+    );
+    await store.addGame(game);
+    expect(store.totalGames, 1);
+    expect(store.unlockedAchievements, 0);
+
+    await store.logPlaytime('g1', 90);
+    expect(store.gameById('g1')!.playtimeMinutes, 90);
+    expect(store.gameById('g1')!.status, GameStatus.playing);
+
+    await store.toggleAchievement('g1', 'a1');
+    expect(store.gameById('g1')!.unlockedAchievements, 1);
+    expect(store.gameById('g1')!.completionPercent, 50);
+    expect(store.gameById('g1')!.achievements.first.unlockedAt, isNotNull);
+
+    await store.toggleAchievement('g1', 'a2');
+    expect(store.gameById('g1')!.isPerfect, isTrue);
+    expect(store.gameById('g1')!.status, GameStatus.completed);
+
+    await store.setGameRating('g1', 4.5);
+    expect(store.gameById('g1')!.rating, 4.5);
+
+    await store.toggleAchievement('g1', 'a2');
+    expect(store.gameById('g1')!.unlockedAchievements, 1);
+    expect(store.gameById('g1')!.achievements.last.unlockedAt, isNull);
+
+    await store.addAchievement(
+      'g1',
+      const Achievement(id: 'a3', name: 'Heat 16'),
+    );
+    expect(store.gameById('g1')!.totalAchievements, 3);
+
+    final reloaded = AppStore(
+      storage: storage,
+      steam: SteamService(client: _steamMock()),
+    );
+    await reloaded.init();
+    expect(reloaded.games.length, 1);
+    expect(reloaded.games.single.playtimeMinutes, 90);
+    expect(reloaded.games.single.achievements.length, 3);
+    expect(reloaded.games.single.achievements.last.name, 'Heat 16');
+    expect(reloaded.games.single.rating, 4.5);
+
+    await reloaded.deleteGame('g1');
+    expect(reloaded.games, isEmpty);
+  });
+
+  test('demo library provides rich stats and can be cleared', () async {
+    final store = AppStore(
+      storage: MemoryKeyValueStore(),
+      steam: SteamService(client: _steamMock()),
+    );
+    await store.init();
+    await store.loadDemoData();
+    expect(store.totalGames, greaterThanOrEqualTo(8));
+    expect(store.unlockedAchievements, greaterThan(0));
+    expect(store.totalAchievements, greaterThan(store.unlockedAchievements));
+    expect(store.platformCounts.keys.length, greaterThanOrEqualTo(5));
+    expect(store.recentUnlocks, isNotEmpty);
+    expect(store.almostComplete, isNotEmpty);
+    expect(store.continuePlaying, isNotEmpty);
+    expect(
+      store.platformCounts.values.reduce((a, b) => a + b),
+      store.totalGames,
+    );
+
+    // Loading twice should replace demo entries instead of duplicating them.
+    final before = store.totalGames;
+    await store.loadDemoData();
+    expect(store.totalGames, before);
+
+    await store.clearLibrary();
+    expect(store.games, isEmpty);
+    expect(store.accounts, isEmpty);
+  });
+
+  test(
+    'snapshot import merges games and accounts without losing local data',
+    () async {
+      final store = AppStore(
+        storage: MemoryKeyValueStore(),
+        steam: SteamService(client: _steamMock()),
+      );
+      await store.init();
+      final now = DateTime.utc(2026, 1, 1);
+      await store.addGame(
+        Game(
+          id: 'local_1',
+          title: 'Hades',
+          platform: GamePlatform.steam,
+          notes: 'My local notes',
+          playtimeMinutes: 100,
+          addedAt: now,
+          updatedAt: now,
+          achievements: const [
+            Achievement(id: 'a1', name: 'Escape', unlocked: false),
+            Achievement(id: 'a2', name: 'Epilogue', unlocked: false),
+          ],
+        ),
+      );
+      await store.addAccount(
+        const Account(
+          id: 'acc1',
+          provider: AccountProvider.steam,
+          externalId: '76561198000000000',
+          credential: 'local-secret',
+        ),
+      );
+
+      final codec = SnapshotCodec();
+      final incoming = codec.encode(
+        games: [
+          Game(
+            id: 'remote_hades',
+            title: 'Hades',
+            platform: GamePlatform.steam,
+            playtimeMinutes: 240,
+            status: GameStatus.playing,
+            addedAt: now,
+            updatedAt: DateTime.utc(2026, 2, 1),
+            sourceGameId: '1145360',
+            achievements: const [
+              Achievement(id: 'a1', name: 'Escape', unlocked: true),
+              Achievement(id: 'a2', name: 'Epilogue', unlocked: false),
+              Achievement(id: 'a3', name: 'Heat 16'),
+            ],
+          ),
+          Game(
+            id: 'new_celeste',
+            title: 'Celeste',
+            platform: GamePlatform.xbox,
+            addedAt: now,
+            updatedAt: now,
+            achievements: const [
+              Achievement(id: 'c1', name: 'Summit', unlocked: true),
+            ],
+          ),
+        ],
+        accounts: const [
+          Account(
+            id: 'acc1',
+            provider: AccountProvider.steam,
+            handle: 'Nihal',
+            externalId: '76561198000000000',
+            credential: '',
+          ),
+        ],
+      );
+
+      final summary = await store.importSnapshotJson(incoming, merge: true);
+      expect(summary.gamesAdded, 1);
+      expect(summary.gamesUpdated, 1);
+      expect(store.games.length, 2);
+      final hades = store.games.firstWhere((g) => g.title == 'Hades');
+      expect(hades.playtimeMinutes, 240);
+      expect(hades.notes, 'My local notes');
+      expect(hades.achievements.length, 3);
+      expect(hades.achievements.first.unlocked, isTrue);
+      expect(hades.completionPercent, 33);
+      expect(store.accounts.single.credential, 'local-secret');
+    },
+  );
+
+  test(
+    'syncs a Steam account, updates achievements and is idempotent',
+    () async {
+      final storage = MemoryKeyValueStore();
+      final store = AppStore(
+        storage: storage,
+        steam: SteamService(client: _steamMock()),
+      );
+      await store.init();
+      await store.addAccount(
+        const Account(
+          id: 'steam_acc',
+          provider: AccountProvider.steam,
+          externalId: '76561198000000000',
+          credential: 'api-key',
+        ),
+      );
+
+      final first = await store.syncAccount('steam_acc');
+      expect(first.gamesAdded, 2);
+      expect(first.gamesUpdated, 0);
+      expect(first.achievementsUpdated, 2);
+      expect(store.games.length, 2);
+      final hades = store.games.firstWhere((g) => g.title == 'Hades');
+      expect(hades.sourceGameId, '1145360');
+      expect(hades.achievements.length, 2);
+      expect(hades.unlockedAchievements, 1);
+      expect(hades.completionPercent, 50);
+      final account = store.accountById('steam_acc')!;
+      expect(account.label, 'Nihal');
+      expect(account.handle, 'Nihal');
+      expect(account.lastSyncedAt, isNotNull);
+      expect(account.lastSyncMessage, contains('Synced 2 Steam games'));
+
+      final second = await store.syncAccount('steam_acc');
+      expect(second.gamesAdded, 0);
+      expect(second.gamesUpdated, 2);
+      expect(store.games.length, 2);
+
+      final refresh = await store.refreshGameFromSource(hades.id);
+      expect(refresh.gamesUpdated, 1);
+      expect(refresh.achievementsUpdated, 2);
+
+      final reloaded = AppStore(
+        storage: storage,
+        steam: SteamService(client: _steamMock()),
+      );
+      await reloaded.init();
+      expect(reloaded.games.length, 2);
+      expect(reloaded.accounts.single.credential, 'api-key');
+    },
+  );
+
+  test('Google Drive sync uploads and restores snapshots', () async {
+    var stored = '';
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (path == '/drive/v3/files' && request.method == 'GET') {
+        if (stored.isEmpty) {
+          return http.Response(jsonEncode({'files': []}), 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'files': [
+              {
+                'id': 'file-1',
+                'name': 'novium-sync.json',
+                'modifiedTime': '2026-12-27T10:00:00.000Z',
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (path == '/drive/v3/files' && request.method == 'POST') {
+        return http.Response(jsonEncode({'id': 'file-1'}), 200);
+      }
+      if (path == '/upload/drive/v3/files/file-1' &&
+          request.method == 'PATCH') {
+        stored = utf8.decode(request.bodyBytes);
+        return http.Response(
+          jsonEncode({
+            'id': 'file-1',
+            'modifiedTime': '2026-12-27T10:00:00.000Z',
+          }),
+          200,
+        );
+      }
+      if (path == '/drive/v3/files/file-1' && request.method == 'GET') {
+        return http.Response(stored, 200);
+      }
+      return http.Response('not found', 404);
+    });
+    final drive = GoogleDriveService(
+      client: client,
+      authHeadersProvider: ({required bool interactive}) async => {
+        'Authorization': 'Bearer test',
+      },
+      accountProvider: ({required bool interactive}) async =>
+          const DriveAccountInfo(email: 'nihal@example.com'),
+    );
+    final store = AppStore(
+      storage: MemoryKeyValueStore(),
+      steam: SteamService(client: _steamMock()),
+      drive: drive,
+    );
+    await store.init();
+    await store.addGame(
+      Game(
+        id: 'g1',
+        title: 'Balatro',
+        platform: GamePlatform.pc,
+        addedAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+
+    await store.updateSettings(
+      store.settings.copyWith(driveServerClientId: 'test-web-client'),
+    );
+    final info = await store.connectDrive();
+    expect(info.email, 'nihal@example.com');
+    expect(store.driveConnected, isTrue);
+
+    final message = await store.pushToDrive();
+    expect(message, contains('Backed up 1 games'));
+    expect(stored, contains('Balatro'));
+
+    stored = SnapshotCodec().encode(
+      games: [
+        Game(
+          id: 'g2',
+          title: 'Chrono Trigger',
+          platform: GamePlatform.retroAchievements,
+          addedAt: DateTime.utc(2026, 1, 1),
+          updatedAt: DateTime.utc(2026, 1, 1),
+        ),
+      ],
+      accounts: const [],
+    );
+    final summary = await store.pullFromDrive(merge: true);
+    expect(summary.gamesAdded, 1);
+    expect(
+      store.games.map((g) => g.title),
+      containsAll(['Balatro', 'Chrono Trigger']),
+    );
+    expect(store.settings.lastDriveSyncAt, isNotNull);
+  });
+}

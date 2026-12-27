@@ -1,0 +1,1955 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/account.dart';
+import '../models/app_settings.dart';
+import '../models/game.dart';
+import '../utils/json_utils.dart';
+import '../services/google_drive_service.dart';
+import '../services/key_value_store.dart';
+import '../services/novium_api_exception.dart';
+import '../services/retroachievements_service.dart';
+import '../services/snapshot_codec.dart';
+import '../services/steam_service.dart';
+
+class StoreException implements Exception {
+  StoreException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class SyncResult {
+  const SyncResult({
+    this.gamesAdded = 0,
+    this.gamesUpdated = 0,
+    this.achievementsUpdated = 0,
+    this.message = '',
+    this.warnings = const [],
+  });
+
+  final int gamesAdded;
+  final int gamesUpdated;
+  final int achievementsUpdated;
+  final String message;
+  final List<String> warnings;
+}
+
+class ImportSummary {
+  const ImportSummary({
+    required this.gamesAdded,
+    required this.gamesUpdated,
+    required this.accountsAdded,
+    required this.accountsUpdated,
+    this.warnings = const [],
+  });
+
+  final int gamesAdded;
+  final int gamesUpdated;
+  final int accountsAdded;
+  final int accountsUpdated;
+  final List<String> warnings;
+
+  String get description {
+    final parts = <String>[];
+    if (gamesAdded > 0) parts.add('$gamesAdded new games');
+    if (gamesUpdated > 0) parts.add('$gamesUpdated updated games');
+    if (accountsAdded > 0) parts.add('$accountsAdded new accounts');
+    if (accountsUpdated > 0) parts.add('$accountsUpdated updated accounts');
+    if (parts.isEmpty) return 'No changes were found in the snapshot.';
+    return 'Imported ${parts.join(', ')}.';
+  }
+}
+
+class AppStore extends ChangeNotifier {
+  AppStore({
+    required this.storage,
+    SteamService? steam,
+    RetroAchievementsService? retro,
+    GoogleDriveService? drive,
+    SnapshotCodec? snapshotCodec,
+  }) : steam = steam ?? SteamService(),
+       retro = retro ?? RetroAchievementsService(),
+       drive = drive ?? GoogleDriveService(),
+       snapshotCodec = snapshotCodec ?? SnapshotCodec();
+
+  static const String _gamesKey = 'novium.games.v1';
+  static const String _accountsKey = 'novium.accounts.v1';
+  static const String _settingsKey = 'novium.settings.v1';
+  static const int _maxAchievementGamesPerSync = 8;
+
+  final KeyValueStore storage;
+  final SteamService steam;
+  final RetroAchievementsService retro;
+  final GoogleDriveService drive;
+  final SnapshotCodec snapshotCodec;
+
+  List<Game> _games = [];
+  List<Account> _accounts = [];
+  AppSettings _settings = AppSettings.defaults;
+  bool _hydrated = false;
+  bool _syncingAll = false;
+  String _syncAllMessage = '';
+  final Set<String> _syncingAccountIds = {};
+  final Map<String, String> _syncProgress = {};
+  final Set<String> _syncingGameIds = {};
+
+  static Future<AppStore> create({
+    SteamService? steam,
+    RetroAchievementsService? retro,
+    GoogleDriveService? drive,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final store = AppStore(
+      storage: SharedPreferencesStore(prefs),
+      steam: steam,
+      retro: retro,
+      drive: drive,
+    );
+    await store.init();
+    return store;
+  }
+
+  bool get hydrated => _hydrated;
+  List<Game> get games => List.unmodifiable(_games);
+  List<Account> get accounts => List.unmodifiable(_accounts);
+  AppSettings get settings => _settings;
+  bool get isSyncingAll => _syncingAll;
+  String get syncAllMessage => _syncAllMessage;
+
+  bool isSyncingAccount(String id) => _syncingAccountIds.contains(id);
+  String syncProgressFor(String id) => _syncProgress[id] ?? '';
+  bool isSyncingGame(String id) => _syncingGameIds.contains(id);
+
+  Game? gameById(String id) {
+    for (final game in _games) {
+      if (game.id == id) return game;
+    }
+    return null;
+  }
+
+  Account? accountById(String id) {
+    for (final account in _accounts) {
+      if (account.id == id) return account;
+    }
+    return null;
+  }
+
+  Account? linkedLiveAccountForGame(Game game) {
+    if (game.sourceAccountId == null || game.sourceGameId == null) return null;
+    final account = accountById(game.sourceAccountId!);
+    if (account == null || !account.isConfiguredForLiveSync) return null;
+    return account;
+  }
+
+  bool get isDriveConfigured => drive.isConfigured(
+    clientId: _settings.driveClientId,
+    serverClientId: _settings.driveServerClientId,
+  );
+
+  bool get driveConnected => _settings.hasDriveAccount;
+
+  // ---------------------------------------------------------------------------
+  // Derived stats
+  // ---------------------------------------------------------------------------
+
+  int get totalGames => _games.length;
+
+  int get totalAchievements =>
+      _games.fold(0, (sum, game) => sum + game.totalAchievements);
+
+  int get unlockedAchievements =>
+      _games.fold(0, (sum, game) => sum + game.unlockedAchievements);
+
+  double get overallCompletion => totalAchievements == 0
+      ? 0
+      : (unlockedAchievements / totalAchievements).clamp(0.0, 1.0);
+
+  int get overallCompletionPercent => (overallCompletion * 100).round();
+
+  int get completedGames => _games
+      .where((game) => game.status == GameStatus.completed || game.isPerfect)
+      .length;
+
+  int get perfectGames => _games.where((game) => game.isPerfect).length;
+
+  int get totalPlaytimeMinutes =>
+      _games.fold(0, (sum, game) => sum + game.playtimeMinutes);
+
+  double get totalPlaytimeHours => totalPlaytimeMinutes / 60.0;
+
+  Map<GamePlatform, int> get platformCounts {
+    final counts = <GamePlatform, int>{};
+    for (final game in _games) {
+      counts[game.platform] = (counts[game.platform] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  List<Game> get continuePlaying {
+    final list = _games.where((game) {
+      return game.status == GameStatus.playing ||
+          game.lastPlayedAt != null ||
+          (game.playtimeMinutes > 0 && game.status != GameStatus.completed);
+    }).toList();
+    list.sort((a, b) {
+      final aDate = a.lastPlayedAt ?? a.updatedAt;
+      final bDate = b.lastPlayedAt ?? b.updatedAt;
+      final byDate = bDate.compareTo(aDate);
+      if (byDate != 0) return byDate;
+      return b.completionPercent.compareTo(a.completionPercent);
+    });
+    return list;
+  }
+
+  List<Game> get almostComplete {
+    final list = _games
+        .where(
+          (game) =>
+              game.completionPercent > 0 &&
+              game.completionPercent < 100 &&
+              game.completionPercent >= 40,
+        )
+        .toList();
+    list.sort((a, b) => b.completionPercent.compareTo(a.completionPercent));
+    return list;
+  }
+
+  List<({Game game, Achievement achievement})> get recentUnlocks {
+    final entries = <({Game game, Achievement achievement})>[];
+    for (final game in _games) {
+      for (final achievement in game.achievements) {
+        if (achievement.unlocked) {
+          entries.add((game: game, achievement: achievement));
+        }
+      }
+    }
+    entries.sort((a, b) {
+      final aDate = a.achievement.unlockedAt ?? a.game.updatedAt;
+      final bDate = b.achievement.unlockedAt ?? b.game.updatedAt;
+      return bDate.compareTo(aDate);
+    });
+    return entries;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Persistence
+  // ---------------------------------------------------------------------------
+
+  Future<void> init() async {
+    final rawSettings = await storage.read(_settingsKey);
+    if (rawSettings != null && rawSettings.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawSettings);
+        if (decoded is Map) {
+          _settings = AppSettings.fromJson(Map<String, dynamic>.from(decoded));
+        }
+      } catch (_) {
+        _settings = AppSettings.defaults;
+      }
+    }
+    final rawGames = await storage.read(_gamesKey);
+    if (rawGames != null && rawGames.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawGames);
+        if (decoded is List) {
+          _games = decoded
+              .whereType<Map>()
+              .map((entry) => Game.fromJson(Map<String, dynamic>.from(entry)))
+              .toList();
+        }
+      } catch (_) {
+        _games = [];
+      }
+    }
+    final rawAccounts = await storage.read(_accountsKey);
+    if (rawAccounts != null && rawAccounts.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawAccounts);
+        if (decoded is List) {
+          _accounts = decoded
+              .whereType<Map>()
+              .map(
+                (entry) => Account.fromJson(Map<String, dynamic>.from(entry)),
+              )
+              .toList();
+        }
+      } catch (_) {
+        _accounts = [];
+      }
+    }
+    _hydrated = true;
+    notifyListeners();
+  }
+
+  Future<void> _saveGames() => storage.write(
+    _gamesKey,
+    jsonEncode(_games.map((game) => game.toJson()).toList()),
+  );
+
+  Future<void> _saveAccounts() => storage.write(
+    _accountsKey,
+    jsonEncode(_accounts.map((account) => account.toJson()).toList()),
+  );
+
+  Future<void> _saveSettings() =>
+      storage.write(_settingsKey, jsonEncode(_settings.toJson()));
+
+  // ---------------------------------------------------------------------------
+  // Local game mutations
+  // ---------------------------------------------------------------------------
+
+  Future<void> addGame(Game game) async {
+    _games = [..._games, game];
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> updateGame(Game game) async {
+    final index = _games.indexWhere((entry) => entry.id == game.id);
+    if (index < 0) return;
+    final updated = game.copyWith(updatedAt: DateTime.now().toUtc());
+    final next = [..._games];
+    next[index] = updated;
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> deleteGame(String id) async {
+    _games = _games.where((game) => game.id != id).toList();
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> setGameStatus(String gameId, GameStatus status) async {
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return;
+    final next = [..._games];
+    next[index] = next[index].copyWith(
+      status: status,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> setGameRating(String gameId, double? rating) async {
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return;
+    final next = [..._games];
+    next[index] = next[index].copyWith(
+      rating: rating,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> logPlaytime(String gameId, int minutes) async {
+    if (minutes <= 0) return;
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return;
+    final now = DateTime.now().toUtc();
+    final game = _games[index];
+    final next = [..._games];
+    next[index] = game.copyWith(
+      playtimeMinutes: game.playtimeMinutes + minutes,
+      lastPlayedAt: now,
+      updatedAt: now,
+      status: game.status == GameStatus.backlog
+          ? GameStatus.playing
+          : game.status,
+    );
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> toggleAchievement(String gameId, String achievementId) async {
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return;
+    final now = DateTime.now().toUtc();
+    final game = _games[index];
+    final achievements = game.achievements.map((achievement) {
+      if (achievement.id != achievementId) return achievement;
+      final unlocked = !achievement.unlocked;
+      return achievement.copyWith(
+        unlocked: unlocked,
+        unlockedAt: unlocked ? now : null,
+      );
+    }).toList();
+    final allUnlocked =
+        achievements.isNotEmpty && achievements.every((a) => a.unlocked);
+    final status = allUnlocked && game.status != GameStatus.completed
+        ? GameStatus.completed
+        : game.status;
+    final next = [..._games];
+    next[index] = game.copyWith(
+      achievements: achievements,
+      status: status,
+      summaryTotal: achievements.length,
+      summaryUnlocked: achievements.where((a) => a.unlocked).length,
+      updatedAt: now,
+    );
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> addAchievement(String gameId, Achievement achievement) async {
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return;
+    final game = _games[index];
+    final existing = game.achievements
+        .where((a) => a.id == achievement.id)
+        .toList();
+    if (existing.isNotEmpty) {
+      await updateAchievement(gameId, achievement);
+      return;
+    }
+    final achievements = [...game.achievements, achievement];
+    final next = [..._games];
+    next[index] = game.copyWith(
+      achievements: achievements,
+      summaryTotal: achievements.length,
+      summaryUnlocked: achievements.where((a) => a.unlocked).length,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> updateAchievement(String gameId, Achievement achievement) async {
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return;
+    final game = _games[index];
+    final achievements = game.achievements
+        .map((entry) => entry.id == achievement.id ? achievement : entry)
+        .toList();
+    final allUnlocked =
+        achievements.isNotEmpty && achievements.every((a) => a.unlocked);
+    final next = [..._games];
+    next[index] = game.copyWith(
+      achievements: achievements,
+      status: allUnlocked && game.status != GameStatus.completed
+          ? GameStatus.completed
+          : game.status,
+      summaryTotal: achievements.length,
+      summaryUnlocked: achievements.where((a) => a.unlocked).length,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> removeAchievement(String gameId, String achievementId) async {
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return;
+    final game = _games[index];
+    final achievements = game.achievements
+        .where((achievement) => achievement.id != achievementId)
+        .toList();
+    final next = [..._games];
+    next[index] = game.copyWith(
+      achievements: achievements,
+      summaryTotal: achievements.length,
+      summaryUnlocked: achievements.where((a) => a.unlocked).length,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _games = next;
+    notifyListeners();
+    await _saveGames();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Accounts & live sync
+  // ---------------------------------------------------------------------------
+
+  Future<void> addAccount(Account account) async {
+    _accounts = [..._accounts, account];
+    notifyListeners();
+    await _saveAccounts();
+  }
+
+  Future<void> updateAccount(Account account) async {
+    final index = _accounts.indexWhere((entry) => entry.id == account.id);
+    if (index < 0) return;
+    final next = [..._accounts];
+    next[index] = account;
+    _accounts = next;
+    notifyListeners();
+    await _saveAccounts();
+  }
+
+  Future<void> deleteAccount(String id) async {
+    _accounts = _accounts.where((account) => account.id != id).toList();
+    final nextGames = _games.map((game) {
+      if (game.sourceAccountId != id) return game;
+      return game.copyWith(sourceAccountId: null);
+    }).toList();
+    _games = nextGames;
+    notifyListeners();
+    await _saveAccounts();
+    await _saveGames();
+  }
+
+  Future<SyncResult> syncAccount(
+    String accountId, {
+    void Function(String)? onProgress,
+  }) async {
+    final account = accountById(accountId);
+    if (account == null) throw StoreException('Account not found.');
+    if (!account.provider.supportsLiveSync) {
+      throw StoreException(
+        '${account.provider.label} accounts are manual profile links and do not have a live API sync.',
+      );
+    }
+    if (_syncingAccountIds.contains(accountId)) {
+      return const SyncResult(
+        message: 'A sync is already running for this account.',
+      );
+    }
+    _syncingAccountIds.add(accountId);
+    _syncProgress[accountId] = 'Starting sync...';
+    notifyListeners();
+    void progress(String message) {
+      _syncProgress[accountId] = message;
+      onProgress?.call(message);
+      notifyListeners();
+    }
+
+    try {
+      final _SyncOutcome outcome;
+      switch (account.provider) {
+        case AccountProvider.steam:
+          outcome = await _syncSteam(account, progress);
+        case AccountProvider.retroAchievements:
+          outcome = await _syncRetro(account, progress);
+        default:
+          throw StoreException(
+            '${account.provider.label} does not support live sync.',
+          );
+      }
+      final patchedAccount = (outcome.accountPatch ?? account).copyWith(
+        lastSyncedAt: DateTime.now().toUtc(),
+        lastSyncMessage: outcome.result.message,
+      );
+      _replaceAccount(patchedAccount);
+      _syncProgress[accountId] = outcome.result.message;
+      await _saveGames();
+      await _saveAccounts();
+      return outcome.result;
+    } catch (error) {
+      final message = describeError(error);
+      _replaceAccount(
+        account.copyWith(lastSyncMessage: 'Sync failed: $message'),
+      );
+      _syncProgress[accountId] = 'Sync failed: $message';
+      await _saveAccounts();
+      rethrow;
+    } finally {
+      _syncingAccountIds.remove(accountId);
+      notifyListeners();
+    }
+  }
+
+  Future<String> syncAllAccounts({void Function(String)? onProgress}) async {
+    if (_syncingAll) return 'A sync is already running.';
+    final liveAccounts = _accounts
+        .where((account) => account.provider.supportsLiveSync)
+        .toList();
+    if (liveAccounts.isEmpty) {
+      const message =
+          'Link a Steam or RetroAchievements account to start syncing.';
+      _syncAllMessage = message;
+      notifyListeners();
+      return message;
+    }
+    final configured = liveAccounts
+        .where((account) => account.isConfiguredForLiveSync)
+        .toList();
+    if (configured.isEmpty) {
+      const message =
+          'Add an API key to your linked live account before syncing.';
+      _syncAllMessage = message;
+      notifyListeners();
+      return message;
+    }
+    _syncingAll = true;
+    _syncAllMessage = 'Starting sync...';
+    notifyListeners();
+    var succeeded = 0;
+    final errors = <String>[];
+    for (final account in configured) {
+      _syncAllMessage = 'Syncing ${account.displayName}...';
+      onProgress?.call(_syncAllMessage);
+      notifyListeners();
+      try {
+        final result = await syncAccount(
+          account.id,
+          onProgress: (message) {
+            _syncAllMessage = '${account.displayName}: $message';
+            onProgress?.call(_syncAllMessage);
+            notifyListeners();
+          },
+        );
+        succeeded++;
+        _syncAllMessage = result.message;
+      } catch (error) {
+        errors.add('${account.provider.label}: ${describeError(error)}');
+      }
+    }
+    _syncingAll = false;
+    final skipped = liveAccounts.length - configured.length;
+    final buffer = StringBuffer(
+      'Synced $succeeded of ${configured.length} live account${configured.length == 1 ? '' : 's'}',
+    );
+    if (skipped > 0) buffer.write(' ($skipped missing credentials)');
+    if (errors.isNotEmpty) buffer.write(' - ${errors.first}');
+    final message = buffer.toString();
+    _syncAllMessage = message;
+    notifyListeners();
+    return message;
+  }
+
+  Future<SyncResult> refreshGameFromSource(
+    String gameId, {
+    void Function(String)? onProgress,
+  }) async {
+    final game = gameById(gameId);
+    if (game == null) throw StoreException('Game not found.');
+    if (game.sourceAccountId == null || game.sourceGameId == null) {
+      throw StoreException(
+        'Link this game to a Steam or RetroAchievements account first.',
+      );
+    }
+    final account = accountById(game.sourceAccountId!);
+    if (account == null || !account.isConfiguredForLiveSync) {
+      throw StoreException('The linked account is missing or has no API key.');
+    }
+    if (_syncingGameIds.contains(gameId)) {
+      return const SyncResult(message: 'Already refreshing this game.');
+    }
+    _syncingGameIds.add(gameId);
+    notifyListeners();
+    try {
+      onProgress?.call('Fetching latest achievements...');
+      List<Achievement> achievements;
+      int? playtimeMinutes;
+      String? remoteTitle;
+      String? coverUrl;
+      if (account.provider == AccountProvider.steam) {
+        final result = await steam.fetchGameAchievements(
+          apiKey: account.credential,
+          steamId: account.identifier,
+          appId: game.sourceGameId!,
+        );
+        achievements = result.achievements;
+      } else if (account.provider == AccountProvider.retroAchievements) {
+        final detail = await retro.fetchGameProgress(
+          username: account.identifier,
+          apiKey: account.credential,
+          gameId: game.sourceGameId!,
+        );
+        achievements = detail.achievements;
+        playtimeMinutes = detail.playtimeMinutes;
+        remoteTitle = detail.title;
+        coverUrl = detail.imageBoxArt ?? detail.imageIcon;
+      } else {
+        throw StoreException(
+          '${account.provider.label} does not support live achievement sync.',
+        );
+      }
+      final incoming = Game(
+        id: game.id,
+        title: remoteTitle == null || remoteTitle.isEmpty
+            ? game.title
+            : remoteTitle,
+        platform: game.platform,
+        platformDetail: game.platformDetail,
+        status: game.status,
+        coverUrl: game.coverUrl ?? coverUrl,
+        playtimeMinutes: math.max(game.playtimeMinutes, playtimeMinutes ?? 0),
+        rating: game.rating,
+        notes: game.notes,
+        tags: game.tags,
+        addedAt: game.addedAt,
+        updatedAt: DateTime.now().toUtc(),
+        lastPlayedAt: game.lastPlayedAt,
+        sourceAccountId: account.id,
+        sourceGameId: game.sourceGameId,
+        developer: game.developer,
+        achievements: achievements,
+        summaryTotal: achievements.length,
+        summaryUnlocked: achievements.where((a) => a.unlocked).length,
+      );
+      _upsertLocal(
+        incoming,
+        preserveExistingTitle: true,
+        preferExistingPlatform: true,
+      );
+      await _saveGames();
+      notifyListeners();
+      return SyncResult(
+        gamesUpdated: 1,
+        achievementsUpdated: achievements.length,
+        message: achievements.isEmpty
+            ? 'No achievements found for ${game.title}.'
+            : 'Updated ${achievements.length} achievements for ${game.title}.',
+      );
+    } finally {
+      _syncingGameIds.remove(gameId);
+      notifyListeners();
+    }
+  }
+
+  Future<_SyncOutcome> _syncSteam(
+    Account account,
+    void Function(String) progress,
+  ) async {
+    final apiKey = account.credential.trim();
+    final steamId = account.identifier.trim();
+    if (apiKey.isEmpty) {
+      throw StoreException(
+        'Steam Web API key is missing. Edit the account to add one.',
+      );
+    }
+    if (!RegExp(r'^\d{17}$').hasMatch(steamId)) {
+      throw StoreException('SteamID64 must be a 17-digit number.');
+    }
+    progress('Checking Steam profile...');
+    final profile = await steam.fetchProfile(apiKey: apiKey, steamId: steamId);
+    progress('Fetching Steam library...');
+    final owned = await steam.fetchOwnedGames(apiKey: apiKey, steamId: steamId);
+    progress('Importing ${owned.length} Steam games...');
+
+    final now = DateTime.now().toUtc();
+    var added = 0;
+    var updated = 0;
+    final remoteGames = <String, Game>{};
+    for (final remote in owned) {
+      final incoming = Game(
+        id: 'steam_${remote.appId}',
+        title: remote.name,
+        platform: GamePlatform.steam,
+        status: remote.playtimeMinutes > 0
+            ? GameStatus.playing
+            : GameStatus.backlog,
+        coverUrl: remote.coverUrl,
+        playtimeMinutes: remote.playtimeMinutes,
+        addedAt: now,
+        updatedAt: now,
+        lastPlayedAt: remote.playtime2WeeksMinutes > 0 ? now : null,
+        sourceAccountId: account.id,
+        sourceGameId: remote.appId,
+      );
+      remoteGames[remote.appId] = incoming;
+      final existed = _findGameIndex(incoming) >= 0;
+      _upsertLocal(
+        incoming,
+        preserveExistingTitle: true,
+        preferExistingPlatform: true,
+      );
+      if (existed) {
+        updated++;
+      } else {
+        added++;
+      }
+    }
+
+    final topGames = owned
+        .where((game) => game.playtimeMinutes > 0)
+        .take(_maxAchievementGamesPerSync)
+        .toList();
+    var achievementsUpdated = 0;
+    final warnings = <String>[];
+    if (topGames.isEmpty) {
+      progress('Imported ${owned.length} games');
+    }
+    for (var i = 0; i < topGames.length; i++) {
+      final remote = topGames[i];
+      progress('Achievements ${i + 1}/${topGames.length}: ${remote.name}');
+      try {
+        final details = await steam.fetchGameAchievements(
+          apiKey: apiKey,
+          steamId: steamId,
+          appId: remote.appId,
+        );
+        if (details.achievements.isNotEmpty) {
+          final base = remoteGames[remote.appId]!;
+          _upsertLocal(
+            base.copyWith(
+              achievements: details.achievements,
+              summaryTotal: details.achievements.length,
+              summaryUnlocked: details.achievements
+                  .where((a) => a.unlocked)
+                  .length,
+            ),
+            preserveExistingTitle: true,
+            preferExistingPlatform: true,
+          );
+          achievementsUpdated += details.achievements.length;
+        }
+      } catch (error) {
+        warnings.add('${remote.name}: ${describeError(error)}');
+      }
+    }
+    final message =
+        'Synced ${owned.length} Steam games ($added new, $updated updated)'
+        '${achievementsUpdated > 0 ? ' - $achievementsUpdated achievements refreshed' : ''}';
+    final accountPatch = account.copyWith(
+      label: account.label.trim().isEmpty ? profile.personaName : account.label,
+      handle: profile.personaName,
+      profileUrl: account.profileUrl.trim().isEmpty
+          ? (profile.profileUrl ??
+                'https://steamcommunity.com/profiles/$steamId')
+          : account.profileUrl,
+    );
+    return _SyncOutcome(
+      result: SyncResult(
+        gamesAdded: added,
+        gamesUpdated: updated,
+        achievementsUpdated: achievementsUpdated,
+        message: message,
+        warnings: warnings,
+      ),
+      accountPatch: accountPatch,
+    );
+  }
+
+  Future<_SyncOutcome> _syncRetro(
+    Account account,
+    void Function(String) progress,
+  ) async {
+    final apiKey = account.credential.trim();
+    final username = account.identifier.trim();
+    if (apiKey.isEmpty) {
+      throw StoreException(
+        'RetroAchievements Web API key is missing. Edit the account to add one.',
+      );
+    }
+    if (username.isEmpty) {
+      throw StoreException('RetroAchievements username is missing.');
+    }
+    progress('Checking RetroAchievements profile...');
+    final profile = await retro.fetchProfile(
+      username: username,
+      apiKey: apiKey,
+    );
+    progress('Fetching RetroAchievements progress...');
+    final remoteProgress = await retro.fetchCompletionProgress(
+      username: username,
+      apiKey: apiKey,
+    );
+    progress('Importing ${remoteProgress.length} RetroAchievements games...');
+
+    final now = DateTime.now().toUtc();
+    var added = 0;
+    var updated = 0;
+    final remoteGames = <String, Game>{};
+    for (final remote in remoteProgress) {
+      final completed =
+          remote.maxPossible > 0 && remote.numAwarded >= remote.maxPossible;
+      final incoming = Game(
+        id: 'ra_${remote.gameId}',
+        title: remote.title,
+        platform: GamePlatform.retroAchievements,
+        platformDetail: remote.consoleName,
+        status: completed
+            ? GameStatus.completed
+            : (remote.numAwarded > 0 ? GameStatus.playing : GameStatus.backlog),
+        coverUrl: remote.imageBoxArt ?? remote.imageIcon,
+        addedAt: now,
+        updatedAt: now,
+        lastPlayedAt: remote.mostRecentAwardedDate,
+        sourceAccountId: account.id,
+        sourceGameId: remote.gameId,
+        summaryTotal: remote.maxPossible,
+        summaryUnlocked: remote.numAwarded,
+      );
+      remoteGames[remote.gameId] = incoming;
+      final existed = _findGameIndex(incoming) >= 0;
+      _upsertLocal(
+        incoming,
+        preserveExistingTitle: true,
+        preferExistingPlatform: true,
+      );
+      if (existed) {
+        updated++;
+      } else {
+        added++;
+      }
+    }
+
+    final topGames = remoteProgress
+        .where(
+          (game) => game.numAwarded > 0 || game.mostRecentAwardedDate != null,
+        )
+        .take(_maxAchievementGamesPerSync)
+        .toList();
+    var achievementsUpdated = 0;
+    final warnings = <String>[];
+    for (var i = 0; i < topGames.length; i++) {
+      final remote = topGames[i];
+      progress('Achievements ${i + 1}/${topGames.length}: ${remote.title}');
+      try {
+        final detail = await retro.fetchGameProgress(
+          username: username,
+          apiKey: apiKey,
+          gameId: remote.gameId,
+        );
+        final base = remoteGames[remote.gameId]!;
+        _upsertLocal(
+          base.copyWith(
+            title: detail.title.isEmpty ? base.title : detail.title,
+            platformDetail: detail.consoleName.isEmpty
+                ? base.platformDetail
+                : detail.consoleName,
+            coverUrl: base.coverUrl ?? detail.imageBoxArt ?? detail.imageIcon,
+            playtimeMinutes: detail.playtimeMinutes,
+            achievements: detail.achievements,
+            summaryTotal: detail.achievements.length,
+            summaryUnlocked: detail.achievements
+                .where((a) => a.unlocked)
+                .length,
+          ),
+          preserveExistingTitle: true,
+          preferExistingPlatform: true,
+        );
+        achievementsUpdated += detail.achievements.length;
+      } catch (error) {
+        warnings.add('${remote.title}: ${describeError(error)}');
+      }
+    }
+    final message =
+        'Synced ${remoteProgress.length} RetroAchievements games ($added new, $updated updated)'
+        '${achievementsUpdated > 0 ? ' - $achievementsUpdated achievements refreshed' : ''}';
+    final accountPatch = account.copyWith(
+      label: account.label.trim().isEmpty ? profile.username : account.label,
+      handle: profile.username,
+      profileUrl: account.profileUrl.trim().isEmpty
+          ? 'https://retroachievements.org/user/${profile.username}'
+          : account.profileUrl,
+    );
+    return _SyncOutcome(
+      result: SyncResult(
+        gamesAdded: added,
+        gamesUpdated: updated,
+        achievementsUpdated: achievementsUpdated,
+        message: message,
+        warnings: warnings,
+      ),
+      accountPatch: accountPatch,
+    );
+  }
+
+  void _replaceAccount(Account account) {
+    final index = _accounts.indexWhere((entry) => entry.id == account.id);
+    if (index < 0) return;
+    final next = [..._accounts];
+    next[index] = account;
+    _accounts = next;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Merge helpers
+  // ---------------------------------------------------------------------------
+
+  int _findGameIndex(Game incoming) {
+    final byId = _games.indexWhere((game) => game.id == incoming.id);
+    if (byId >= 0) return byId;
+    if (incoming.sourceGameId != null && incoming.sourceGameId!.isNotEmpty) {
+      final bySource = _games.indexWhere(
+        (game) =>
+            game.platform == incoming.platform &&
+            game.sourceGameId == incoming.sourceGameId,
+      );
+      if (bySource >= 0) return bySource;
+    }
+    final titleKey = normalizeTitleKey(incoming.title);
+    if (titleKey.isNotEmpty) {
+      return _games.indexWhere(
+        (game) =>
+            game.platform == incoming.platform &&
+            normalizeTitleKey(game.title) == titleKey,
+      );
+    }
+    return -1;
+  }
+
+  Game _upsertLocal(
+    Game incoming, {
+    bool preserveExistingTitle = true,
+    bool preferExistingPlatform = true,
+  }) {
+    final index = _findGameIndex(incoming);
+    if (index < 0) {
+      _games = [..._games, incoming];
+      return incoming;
+    }
+    final merged = _mergeGame(
+      _games[index],
+      incoming,
+      preserveExistingTitle: preserveExistingTitle,
+      preferExistingPlatform: preferExistingPlatform,
+    );
+    final next = [..._games];
+    next[index] = merged;
+    _games = next;
+    return merged;
+  }
+
+  Game _mergeGame(
+    Game existing,
+    Game incoming, {
+    bool preserveExistingTitle = true,
+    bool preferExistingPlatform = true,
+  }) {
+    final achievements = _mergeAchievements(
+      existing.achievements,
+      incoming.achievements,
+    );
+    final hasAchievements = achievements.isNotEmpty;
+    final summaryTotal = hasAchievements
+        ? achievements.length
+        : math.max(existing.summaryTotal, incoming.summaryTotal);
+    final summaryUnlocked = hasAchievements
+        ? achievements.where((achievement) => achievement.unlocked).length
+        : math.max(existing.summaryUnlocked, incoming.summaryUnlocked);
+    var status = existing.status;
+    if (hasAchievements &&
+        achievements.every((achievement) => achievement.unlocked) &&
+        status != GameStatus.completed &&
+        status != GameStatus.dropped &&
+        status != GameStatus.onHold) {
+      status = GameStatus.completed;
+    }
+    final latestPlayed = _latestDate(
+      existing.lastPlayedAt,
+      incoming.lastPlayedAt,
+    );
+    final latestUpdated =
+        _latestDate(existing.updatedAt, incoming.updatedAt) ??
+        DateTime.now().toUtc();
+    final useExistingTitle =
+        preserveExistingTitle && existing.title.trim().isNotEmpty;
+    return existing.copyWith(
+      title: useExistingTitle ? existing.title : incoming.title,
+      platform:
+          preferExistingPlatform && existing.platform != GamePlatform.other
+          ? existing.platform
+          : incoming.platform,
+      platformDetail: existing.platformDetail.isNotEmpty
+          ? existing.platformDetail
+          : incoming.platformDetail,
+      status: status,
+      coverUrl: (existing.coverUrl?.trim().isNotEmpty ?? false)
+          ? existing.coverUrl
+          : incoming.coverUrl,
+      playtimeMinutes: math.max(
+        existing.playtimeMinutes,
+        incoming.playtimeMinutes,
+      ),
+      rating: existing.rating ?? incoming.rating,
+      notes: existing.notes.isNotEmpty ? existing.notes : incoming.notes,
+      tags: {...existing.tags, ...incoming.tags}.toList(),
+      updatedAt: latestUpdated,
+      lastPlayedAt: latestPlayed,
+      sourceAccountId: existing.sourceAccountId ?? incoming.sourceAccountId,
+      sourceGameId: existing.sourceGameId ?? incoming.sourceGameId,
+      developer: existing.developer.isNotEmpty
+          ? existing.developer
+          : incoming.developer,
+      achievements: achievements,
+      summaryTotal: summaryTotal,
+      summaryUnlocked: summaryUnlocked,
+    );
+  }
+
+  List<Achievement> _mergeAchievements(
+    List<Achievement> existing,
+    List<Achievement> incoming,
+  ) {
+    if (incoming.isEmpty) return existing;
+    if (existing.isEmpty) return incoming;
+    final map = <String, Achievement>{};
+    final order = <String>[];
+    for (final achievement in existing) {
+      map[achievement.id] = achievement;
+      order.add(achievement.id);
+    }
+    for (final achievement in incoming) {
+      final previous = map[achievement.id];
+      if (previous == null) {
+        map[achievement.id] = achievement;
+        order.add(achievement.id);
+        continue;
+      }
+      final unlocked = previous.unlocked || achievement.unlocked;
+      final unlockedAt = previous.unlocked
+          ? (previous.unlockedAt ?? achievement.unlockedAt)
+          : (achievement.unlocked ? achievement.unlockedAt : null);
+      map[achievement.id] = achievement.copyWith(
+        id: previous.id,
+        name: achievement.name.isNotEmpty ? achievement.name : previous.name,
+        description: achievement.description.isNotEmpty
+            ? achievement.description
+            : previous.description,
+        unlocked: unlocked,
+        unlockedAt: unlockedAt,
+        rarityPercent: achievement.rarityPercent ?? previous.rarityPercent,
+        iconUrl: achievement.iconUrl ?? previous.iconUrl,
+        points: achievement.points ?? previous.points,
+        hidden: achievement.hidden,
+      );
+    }
+    return order.map((id) => map[id]!).toList();
+  }
+
+  DateTime? _latestDate(DateTime? a, DateTime? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a.isAfter(b) ? a : b;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Snapshots & Google Drive
+  // ---------------------------------------------------------------------------
+
+  String exportSnapshotJson() =>
+      snapshotCodec.encode(games: _games, accounts: _accounts);
+
+  Future<ImportSummary> importSnapshotJson(
+    String raw, {
+    bool merge = true,
+  }) async {
+    final decoded = snapshotCodec.decode(raw);
+    var gamesAdded = 0;
+    var gamesUpdated = 0;
+    var accountsAdded = 0;
+    var accountsUpdated = 0;
+
+    if (!merge) {
+      _games = [...decoded.games];
+      gamesAdded = decoded.games.length;
+      _accounts = decoded.accounts
+          .map((account) => account.copyWith(credential: account.credential))
+          .toList();
+      accountsAdded = decoded.accounts.length;
+    } else {
+      for (final incoming in decoded.games) {
+        final index = _findGameIndex(incoming);
+        if (index < 0) {
+          _games = [..._games, incoming];
+          gamesAdded++;
+        } else {
+          final next = [..._games];
+          next[index] = _mergeGame(
+            next[index],
+            incoming,
+            preserveExistingTitle: false,
+            preferExistingPlatform: false,
+          );
+          _games = next;
+          gamesUpdated++;
+        }
+      }
+      for (final incoming in decoded.accounts) {
+        final index = _accounts.indexWhere((account) {
+          if (account.id == incoming.id) return true;
+          return account.provider == incoming.provider &&
+              incoming.identifier.isNotEmpty &&
+              account.identifier == incoming.identifier;
+        });
+        if (index < 0) {
+          _accounts = [..._accounts, incoming];
+          accountsAdded++;
+        } else {
+          final existing = _accounts[index];
+          final next = [..._accounts];
+          next[index] = existing.copyWith(
+            label: existing.label.isNotEmpty ? existing.label : incoming.label,
+            handle: incoming.handle.isNotEmpty
+                ? incoming.handle
+                : existing.handle,
+            externalId: existing.externalId.isNotEmpty
+                ? existing.externalId
+                : incoming.externalId,
+            credential: existing.credential.isNotEmpty
+                ? existing.credential
+                : incoming.credential,
+            profileUrl: existing.profileUrl.isNotEmpty
+                ? existing.profileUrl
+                : incoming.profileUrl,
+            note: existing.note.isNotEmpty ? existing.note : incoming.note,
+            lastSyncedAt: _latestDate(
+              existing.lastSyncedAt,
+              incoming.lastSyncedAt,
+            ),
+            lastSyncMessage: incoming.lastSyncMessage.isNotEmpty
+                ? incoming.lastSyncMessage
+                : existing.lastSyncMessage,
+          );
+          _accounts = next;
+          accountsUpdated++;
+        }
+      }
+    }
+    notifyListeners();
+    await _saveGames();
+    await _saveAccounts();
+    return ImportSummary(
+      gamesAdded: gamesAdded,
+      gamesUpdated: gamesUpdated,
+      accountsAdded: accountsAdded,
+      accountsUpdated: accountsUpdated,
+      warnings: decoded.warnings,
+    );
+  }
+
+  Future<void> updateSettings(AppSettings settings) async {
+    _settings = settings;
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<DriveAccountInfo> connectDrive() async {
+    if (!isDriveConfigured) {
+      throw DriveNotConfiguredException(
+        'Add a Google OAuth client ID in Cloud sync settings before connecting Drive.',
+      );
+    }
+    final info = await drive.signIn(
+      clientId: _settings.driveClientId,
+      serverClientId: _settings.driveServerClientId,
+    );
+    _settings = _settings.copyWith(
+      driveEmail: info.email,
+      lastDriveSyncMessage: 'Connected ${info.email}',
+    );
+    notifyListeners();
+    await _saveSettings();
+    return info;
+  }
+
+  Future<void> disconnectDrive() async {
+    await drive.disconnect();
+    _settings = _settings.copyWith(
+      driveEmail: null,
+      lastDriveSyncMessage: 'Disconnected from Google Drive',
+    );
+    notifyListeners();
+    await _saveSettings();
+  }
+
+  Future<String> pushToDrive() async {
+    if (!driveConnected) {
+      throw DriveSyncException('Connect Google Drive before backing up.');
+    }
+    final json = exportSnapshotJson();
+    await drive.uploadSnapshot(
+      json,
+      clientId: _settings.driveClientId,
+      serverClientId: _settings.driveServerClientId,
+      interactive: true,
+    );
+    final now = DateTime.now().toUtc();
+    _settings = _settings.copyWith(
+      lastDriveSyncAt: now,
+      lastDriveSyncMessage: 'Backed up ${_games.length} games to Google Drive',
+    );
+    notifyListeners();
+    await _saveSettings();
+    return 'Backed up ${_games.length} games to Google Drive.';
+  }
+
+  Future<ImportSummary> pullFromDrive({bool merge = true}) async {
+    if (!driveConnected) {
+      throw DriveSyncException('Connect Google Drive before restoring.');
+    }
+    final remote = await drive.downloadSnapshot(
+      clientId: _settings.driveClientId,
+      serverClientId: _settings.driveServerClientId,
+      interactive: true,
+    );
+    if (remote == null) {
+      throw DriveSyncException(
+        'No Novium sync snapshot was found in Google Drive yet. Back up from a device first.',
+      );
+    }
+    final summary = await importSnapshotJson(remote.json, merge: merge);
+    final now = DateTime.now().toUtc();
+    _settings = _settings.copyWith(
+      lastDriveSyncAt: now,
+      lastDriveSyncMessage: 'Restored snapshot from Google Drive',
+    );
+    notifyListeners();
+    await _saveSettings();
+    return summary;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Demo data / reset
+  // ---------------------------------------------------------------------------
+
+  Future<void> loadDemoData() async {
+    final now = DateTime.now().toUtc();
+    final demo = _buildDemoGames(now);
+    for (final game in demo) {
+      final index = _games.indexWhere((entry) => entry.id == game.id);
+      if (index < 0) {
+        _games = [..._games, game];
+      } else {
+        final next = [..._games];
+        next[index] = game;
+        _games = next;
+      }
+    }
+    notifyListeners();
+    await _saveGames();
+  }
+
+  Future<void> clearLibrary() async {
+    _games = [];
+    _accounts = [];
+    _syncAllMessage = '';
+    notifyListeners();
+    await _saveGames();
+    await _saveAccounts();
+  }
+
+  List<Game> _buildDemoGames(DateTime now) {
+    Achievement ach(
+      String id,
+      String name,
+      String description,
+      bool unlocked,
+      int daysAgo,
+      double rarity, {
+      int points = 10,
+      int? hoursAgo,
+    }) {
+      return Achievement(
+        id: id,
+        name: name,
+        description: description,
+        unlocked: unlocked,
+        unlockedAt: unlocked
+            ? now.subtract(Duration(days: daysAgo, hours: hoursAgo ?? 0))
+            : null,
+        rarityPercent: rarity,
+        points: points,
+      );
+    }
+
+    return [
+      Game(
+        id: 'demo_hades',
+        title: 'Hades',
+        platform: GamePlatform.steam,
+        status: GameStatus.playing,
+        playtimeMinutes: 1420,
+        rating: 4.5,
+        tags: const ['Roguelike', 'Action'],
+        notes: 'Chasing the epilogue and the last few duo boons.',
+        addedAt: now.subtract(const Duration(days: 24)),
+        updatedAt: now.subtract(const Duration(hours: 6)),
+        lastPlayedAt: now.subtract(const Duration(hours: 6)),
+        sourceGameId: '1145360',
+        developer: 'Supergiant Games',
+        achievements: [
+          ach(
+            'hades_escape',
+            'Escaped the Underworld',
+            'Clear an escape attempt.',
+            true,
+            18,
+            64.2,
+          ),
+          ach(
+            'hades_fury',
+            'Fury of the Styx',
+            'Clear an escape attempt with the Adamant Rail.',
+            true,
+            12,
+            31.5,
+          ),
+          ach(
+            'hades_boons',
+            'Blessed by Olympus',
+            'Have six boons from different gods.',
+            true,
+            8,
+            22.4,
+          ),
+          ach(
+            'hades_pact',
+            'Hardened by the Pact',
+            'Complete a run with the Pact of Punishment.',
+            true,
+            5,
+            18.1,
+          ),
+          ach(
+            'hades_heat',
+            'Tempered by Heat',
+            'Clear a run at 16 Heat.',
+            true,
+            2,
+            9.8,
+          ),
+          ach(
+            'hades_friends',
+            'Friends in Low Places',
+            'Max out a Keepsake.',
+            true,
+            1,
+            41.0,
+          ),
+          ach(
+            'hades_epilogue',
+            'The Family Reunion',
+            'Finish the epilogue.',
+            false,
+            0,
+            24.7,
+          ),
+          ach(
+            'hades_duo',
+            'Duo Dream',
+            'Unlock every Duo Boon.',
+            false,
+            0,
+            12.3,
+          ),
+          ach(
+            'hades_skelly',
+            'Skelly\u2019s Fan',
+            'Complete every Skelly punishment.',
+            false,
+            0,
+            19.9,
+          ),
+          ach(
+            'hades_32',
+            'Unseen One',
+            'Clear a run at 32 Heat.',
+            false,
+            0,
+            2.1,
+          ),
+        ],
+      ),
+      Game(
+        id: 'demo_hollow_knight',
+        title: 'Hollow Knight',
+        platform: GamePlatform.steam,
+        status: GameStatus.completed,
+        playtimeMinutes: 2850,
+        rating: 5,
+        tags: const ['Metroidvania', 'Indie'],
+        notes: 'All bindings done. Pure Vessel still haunts me.',
+        addedAt: now.subtract(const Duration(days: 88)),
+        updatedAt: now.subtract(const Duration(days: 3)),
+        lastPlayedAt: now.subtract(const Duration(days: 3)),
+        sourceGameId: '367520',
+        developer: 'Team Cherry',
+        achievements: [
+          ach(
+            'hk_hollow',
+            'The Hollow Knight',
+            'Defeat the Hollow Knight.',
+            true,
+            80,
+            82.0,
+          ),
+          ach(
+            'hk_radiance',
+            'Dream No More',
+            'Defeat the Radiance.',
+            true,
+            64,
+            54.6,
+          ),
+          ach(
+            'hk_nkg',
+            'Nightmare King',
+            'Defeat Nightmare King Grimm.',
+            true,
+            40,
+            34.2,
+          ),
+          ach(
+            'hk_pantheon',
+            'Pantheon of Hallownest',
+            'Complete the final Pantheon.',
+            true,
+            20,
+            8.4,
+          ),
+          ach(
+            'hk_embrace',
+            'Embrace the Void',
+            'Ascend the Pantheon of Hallownest.',
+            true,
+            14,
+            4.7,
+          ),
+          ach(
+            'hk_steel',
+            'Steel Soul',
+            'Finish the game in Steel Soul mode.',
+            true,
+            10,
+            6.2,
+          ),
+          ach(
+            'hk_delicate',
+            'Delicate Flower',
+            'Deliver the Delicate Flower to the grave.',
+            true,
+            7,
+            11.9,
+          ),
+          ach(
+            'hk_speedrun',
+            'Speed Completion',
+            'Finish the game in under 10 hours.',
+            true,
+            5,
+            15.4,
+          ),
+          ach(
+            'hk_hunter',
+            'Hunter\u2019s Mark',
+            'Complete the Hunter\u2019s Journal.',
+            true,
+            4,
+            10.1,
+          ),
+          ach(
+            'hk_ascension',
+            'Ascended',
+            'Complete every Pantheon with all bindings.',
+            false,
+            0,
+            1.9,
+          ),
+        ],
+      ),
+      Game(
+        id: 'demo_elden_ring',
+        title: 'Elden Ring',
+        platform: GamePlatform.playStation,
+        status: GameStatus.playing,
+        playtimeMinutes: 6110,
+        rating: 4.8,
+        tags: const ['Soulslike', 'Open world'],
+        notes: 'Shadow of the Erdtree run with a strength/faith build.',
+        addedAt: now.subtract(const Duration(days: 62)),
+        updatedAt: now.subtract(const Duration(days: 1)),
+        lastPlayedAt: now.subtract(const Duration(days: 1)),
+        sourceGameId: 'CUSA18723',
+        developer: 'FromSoftware',
+        achievements: [
+          ach(
+            'er_ring',
+            'Elden Ring',
+            'Obtain the Elden Ring.',
+            true,
+            30,
+            46.3,
+            points: 50,
+          ),
+          ach(
+            'er_shardbearer',
+            'Shardbearer Radahn',
+            'Defeat Starscourge Radahn.',
+            true,
+            26,
+            52.1,
+            points: 30,
+          ),
+          ach(
+            'er_fire_giant',
+            'Fire Giant',
+            'Defeat the Fire Giant.',
+            true,
+            18,
+            43.8,
+            points: 30,
+          ),
+          ach(
+            'er_godslain',
+            'Godslain',
+            'Defeat a demigod.',
+            true,
+            25,
+            67.4,
+            points: 20,
+          ),
+          ach(
+            'er_maliketh',
+            'Black Blade',
+            'Defeat Maliketh.',
+            true,
+            12,
+            38.9,
+            points: 30,
+          ),
+          ach(
+            'er_rennala',
+            'Magic of the Full Moon',
+            'Defeat Rennala.',
+            true,
+            28,
+            60.2,
+            points: 20,
+          ),
+          ach(
+            'er_mohg',
+            'Lord of Blood',
+            'Defeat Mohg, Lord of Blood.',
+            false,
+            0,
+            31.7,
+            points: 30,
+          ),
+          ach(
+            'er_malenia',
+            'Blade of Miquella',
+            'Defeat Malenia.',
+            false,
+            0,
+            39.4,
+            points: 50,
+          ),
+          ach(
+            'er_platinum',
+            'Elden Lord',
+            'Earn every trophy.',
+            false,
+            0,
+            7.2,
+            points: 90,
+          ),
+        ],
+      ),
+      Game(
+        id: 'demo_celeste',
+        title: 'Celeste',
+        platform: GamePlatform.xbox,
+        status: GameStatus.completed,
+        playtimeMinutes: 980,
+        rating: 4.6,
+        tags: const ['Platformer', 'Precision'],
+        notes: 'All strawberries collected. Farewell was worth it.',
+        addedAt: now.subtract(const Duration(days: 45)),
+        updatedAt: now.subtract(const Duration(days: 9)),
+        lastPlayedAt: now.subtract(const Duration(days: 9)),
+        sourceGameId: '1052996198',
+        developer: 'Maddy Makes Games',
+        achievements: [
+          ach(
+            'cel_summit',
+            'Summit',
+            'Reach the summit of Celeste Mountain.',
+            true,
+            44,
+            61.2,
+          ),
+          ach(
+            'cel_berries',
+            'Strawberry Cavalier',
+            'Collect all strawberries.',
+            true,
+            25,
+            18.7,
+          ),
+          ach(
+            'cel_b_sides',
+            'B-Sides',
+            'Complete every B-Side.',
+            true,
+            16,
+            25.5,
+          ),
+          ach(
+            'cel_c_sides',
+            'C-Sides',
+            'Complete every C-Side.',
+            true,
+            11,
+            12.8,
+          ),
+          ach(
+            'cel_farewell',
+            'Farewell',
+            'Complete the Farewell chapter.',
+            true,
+            9,
+            9.3,
+          ),
+          ach(
+            'cel_golden',
+            'Golden Fever',
+            'Collect every golden strawberry.',
+            false,
+            0,
+            1.2,
+          ),
+        ],
+      ),
+      Game(
+        id: 'demo_chrono_trigger',
+        title: 'Chrono Trigger',
+        platform: GamePlatform.retroAchievements,
+        platformDetail: 'SNES',
+        status: GameStatus.playing,
+        playtimeMinutes: 1620,
+        rating: 4.9,
+        tags: const ['JRPG', 'Classic'],
+        notes:
+            'Playing the fan translation \\u2014 aiming for the master ending.',
+        addedAt: now.subtract(const Duration(days: 35)),
+        updatedAt: now.subtract(const Duration(days: 2)),
+        lastPlayedAt: now.subtract(const Duration(days: 2)),
+        sourceGameId: '1067',
+        developer: 'Square',
+        achievements: [
+          ach(
+            'ct_ending1',
+            'Beyond Time',
+            'Reach the Lavos Core.',
+            true,
+            20,
+            48.1,
+            points: 25,
+          ),
+          ach(
+            'ct_epoch',
+            'Epoch',
+            'Unlock the Wings of Time.',
+            true,
+            14,
+            39.7,
+            points: 25,
+          ),
+          ach(
+            'ct_frog',
+            'Frog\u2019s Blade',
+            'Repair the Masamune.',
+            true,
+            6,
+            33.2,
+            points: 10,
+          ),
+          ach(
+            'ct_platinum',
+            'Dream Team',
+            'Finish the game with every character at level 99.',
+            false,
+            0,
+            4.4,
+            points: 100,
+          ),
+          ach(
+            'ct_dream',
+            'The Dream Project',
+            'Complete every ending.',
+            false,
+            0,
+            2.7,
+            points: 150,
+          ),
+          ach(
+            'ct_speed',
+            'Temporal Dash',
+            'Defeat Lavos in under six hours.',
+            false,
+            0,
+            8.9,
+            points: 75,
+          ),
+        ],
+      ),
+      Game(
+        id: 'demo_stardew',
+        title: 'Stardew Valley',
+        platform: GamePlatform.android,
+        status: GameStatus.backlog,
+        playtimeMinutes: 320,
+        rating: 4.4,
+        tags: const ['Farming', 'Cozy'],
+        notes: 'Co-op farm with friends, waiting for winter.',
+        addedAt: now.subtract(const Duration(days: 16)),
+        updatedAt: now.subtract(const Duration(days: 5)),
+        lastPlayedAt: now.subtract(const Duration(days: 5)),
+        sourceGameId: 'com.chucklefish.stardew',
+        developer: 'ConcernedApe',
+        achievements: [
+          ach(
+            'sd_spring',
+            'Greenhorn',
+            'Earn 15,000g in total.',
+            true,
+            15,
+            71.0,
+          ),
+          ach(
+            'sd_coop',
+            'A New Friend',
+            'Reach a heart level with a villager.',
+            true,
+            9,
+            58.4,
+          ),
+          ach(
+            'sd_community',
+            'Local Legend',
+            'Restore the Community Center.',
+            false,
+            0,
+            26.8,
+          ),
+          ach(
+            'sd_perfection',
+            'Perfection',
+            'Reach perfection on the farm.',
+            false,
+            0,
+            4.9,
+          ),
+        ],
+      ),
+      Game(
+        id: 'demo_sotn',
+        title: 'Castlevania: Symphony of the Night',
+        platform: GamePlatform.emulator,
+        platformDetail: 'DuckStation',
+        status: GameStatus.completed,
+        playtimeMinutes: 860,
+        rating: 4.7,
+        tags: const ['Metroidvania', 'Retro'],
+        notes: 'Inverted castle 200.6% save.',
+        addedAt: now.subtract(const Duration(days: 55)),
+        updatedAt: now.subtract(const Duration(days: 13)),
+        lastPlayedAt: now.subtract(const Duration(days: 13)),
+        sourceGameId: 'SLUS-00067',
+        developer: 'Konami',
+        achievements: [
+          ach(
+            'sotn_inverted',
+            'Inverted Castle',
+            'Enter the inverted castle.',
+            true,
+            50,
+            52.0,
+          ),
+          ach(
+            'sotn_200',
+            'Seeker of Secrets',
+            'Reach 200.6% map completion.',
+            true,
+            20,
+            21.4,
+          ),
+          ach(
+            'sotn_shaft',
+            'The Dark Priest Shaft',
+            'Defeat Shaft and Dracula.',
+            true,
+            19,
+            47.3,
+          ),
+          ach(
+            'sotn_cris',
+            'Crisp Grilled',
+            'Collect the Crissaegrim.',
+            true,
+            22,
+            27.8,
+          ),
+          ach(
+            'sotn_no_hit',
+            'Untouchable',
+            'Defeat Dracula without taking damage.',
+            false,
+            0,
+            5.1,
+          ),
+        ],
+      ),
+      Game(
+        id: 'demo_balatro',
+        title: 'Balatro',
+        platform: GamePlatform.pc,
+        status: GameStatus.playing,
+        playtimeMinutes: 740,
+        rating: 4.3,
+        tags: const ['Roguelike', 'Cards'],
+        notes: 'Blue deck gold stake attempt.',
+        addedAt: now.subtract(const Duration(days: 10)),
+        updatedAt: now.subtract(const Duration(hours: 2)),
+        lastPlayedAt: now.subtract(const Duration(hours: 2)),
+        sourceGameId: 'balatro',
+        developer: 'LocalThunk',
+        achievements: [
+          ach('bal_ante8', 'Eight Ante', 'Reach Ante 8.', true, 8, 42.3),
+          ach(
+            'bal_joker',
+            'Joker Collector',
+            'Discover 50 Jokers.',
+            true,
+            4,
+            28.6,
+          ),
+          ach(
+            'bal_1m',
+            'One Million',
+            'Score one million chips in a single hand.',
+            false,
+            0,
+            15.4,
+          ),
+          ach(
+            'bal_gold',
+            'Golden Needle',
+            'Complete a run on Gold Stake.',
+            false,
+            0,
+            6.8,
+          ),
+        ],
+      ),
+    ];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Formatting helpers
+  // ---------------------------------------------------------------------------
+
+  String describeError(Object error) {
+    if (error is NoviumApiException) return error.message;
+    if (error is DriveSyncException) return error.message;
+    if (error is StoreException) return error.message;
+    if (error is SnapshotFormatException) return error.message;
+    final text = error.toString();
+    return text.startsWith('Exception: ') ? text.substring(11) : text;
+  }
+}
+
+class _SyncOutcome {
+  const _SyncOutcome({required this.result, this.accountPatch});
+  final SyncResult result;
+  final Account? accountPatch;
+}
