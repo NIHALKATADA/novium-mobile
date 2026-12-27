@@ -145,6 +145,7 @@ void main() {
     await store.toggleAchievement('g1', 'a2');
     expect(store.gameById('g1')!.unlockedAchievements, 1);
     expect(store.gameById('g1')!.achievements.last.unlockedAt, isNull);
+    expect(store.gameById('g1')!.status, GameStatus.playing);
 
     await store.addAchievement(
       'g1',
@@ -507,5 +508,140 @@ void main() {
 
     await store.syncFromDriveSilently();
     expect(store.games.length, 3);
+  });
+
+  test('disconnectDrive clears fingerprint, silent pull throttles unless forced, and pushToDrive merges newer remote changes', () async {
+    var downloadCalls = 0;
+    var modified = '2026-12-27T10:00:00.000Z';
+    Game game(String id, String title) => Game(
+      id: id,
+      title: title,
+      platform: GamePlatform.pc,
+      addedAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
+    );
+    var stored = SnapshotCodec().encode(
+      games: [game('d1', 'Desktop One')],
+      accounts: const [],
+    );
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (path == '/drive/v3/files' && request.method == 'GET') {
+        return http.Response(
+          jsonEncode({
+            'files': [
+              {
+                'id': 'file-1',
+                'name': 'novium-sync.json',
+                'modifiedTime': modified,
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (path == '/drive/v3/files/file-1' && request.method == 'GET') {
+        downloadCalls++;
+        return http.Response(stored, 200);
+      }
+      if (path == '/upload/drive/v3/files/file-1' &&
+          request.method == 'PATCH') {
+        stored = utf8.decode(request.bodyBytes);
+        modified = '2026-12-27T12:00:00.000Z';
+        return http.Response(
+          jsonEncode({'id': 'file-1', 'modifiedTime': modified}),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    final storage = MemoryKeyValueStore();
+    final drive = GoogleDriveService(
+      client: client,
+      authHeadersProvider: ({required bool interactive}) async => {
+        'Authorization': 'Bearer test',
+      },
+      accountProvider: ({required bool interactive}) async =>
+          const DriveAccountInfo(email: 'nihal@example.com'),
+    );
+    final store = AppStore(
+      storage: storage,
+      steam: SteamService(client: _steamMock()),
+      drive: drive,
+    );
+    await store.init();
+    await store.updateSettings(
+      store.settings.copyWith(driveServerClientId: 'test-web-client'),
+    );
+
+    await store.connectDrive();
+    expect(store.games.length, 1);
+    expect(store.settings.lastDriveRemoteFingerprint, isNotEmpty);
+
+    // First silent pull executes; immediate second silent pull is throttled.
+    final beforeSilent = downloadCalls;
+    await store.syncFromDriveSilently();
+    expect(downloadCalls, beforeSilent + 1);
+    await store.syncFromDriveSilently();
+    expect(downloadCalls, beforeSilent + 1);
+
+    // Forced pull bypasses the 60s throttle.
+    stored = SnapshotCodec().encode(
+      games: [game('d1', 'Desktop One'), game('d2', 'Desktop Two')],
+      accounts: const [],
+    );
+    modified = '2026-12-27T10:30:00.000Z';
+    await store.syncFromDriveSilently(force: true);
+    expect(downloadCalls, beforeSilent + 2);
+    expect(store.games.length, 2);
+
+    // Conflict-safe pushToDrive: remote receives a newer desktop game before push.
+    await store.addGame(game('m1', 'Mobile Local'));
+    stored = SnapshotCodec().encode(
+      games: [
+        game('d1', 'Desktop One'),
+        game('d2', 'Desktop Two'),
+        game('d3', 'Desktop Newer'),
+      ],
+      accounts: const [],
+    );
+    modified = '2026-12-27T11:30:00.000Z';
+    final pushMsg = await store.pushToDrive();
+    expect(pushMsg, contains('Merged updates and backed up 4 games'));
+    expect(stored, contains('Desktop Newer'));
+    expect(stored, contains('Mobile Local'));
+
+    // Disconnect clears fingerprint; reconnecting restores remote snapshot even after clearing local library.
+    await store.disconnectDrive();
+    expect(store.settings.lastDriveRemoteFingerprint, isEmpty);
+    await store.clearLibrary();
+    expect(store.games, isEmpty);
+    await store.connectDrive();
+    expect(store.games.length, 4);
+  });
+
+  test('logPlaytime clamps extreme durations and corrupt games JSON is backed up', () async {
+    final storage = MemoryKeyValueStore();
+    await storage.write('novium.games.v1', '{not valid json');
+    final store = AppStore(
+      storage: storage,
+      steam: SteamService(client: _steamMock()),
+    );
+    await store.init();
+    expect(store.games, isEmpty);
+    expect(await storage.read('novium.games.v1.corrupt'), '{not valid json');
+
+    await store.addGame(
+      Game(
+        id: 'g1',
+        title: 'Hades',
+        platform: GamePlatform.steam,
+        addedAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    await store.logPlaytime('g1', 99999);
+    expect(store.gameById('g1')!.playtimeMinutes, 1440);
+    expect(store.totalPlaytimeMinutes, 1440);
   });
 }

@@ -20,7 +20,7 @@ class SettingsPage extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Clear local library?'),
         content: Text(
-          'Remove all ${store.totalGames} game${store.totalGames == 1 ? '' : 's'} from this device. Google Drive snapshots are not deleted.',
+          'Remove all ${store.totalGames} game${store.totalGames == 1 ? '' : 's'} and any linked local accounts from this device. Google Drive snapshots are not deleted.',
           style: dialogContext.texts.bodyMedium,
         ),
         actions: [

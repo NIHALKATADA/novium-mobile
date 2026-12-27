@@ -182,11 +182,19 @@ class _LibraryPageState extends State<LibraryPage> {
         (a, b) => (platformCounts[b] ?? 0).compareTo(platformCounts[a] ?? 0),
       );
 
-    return CustomScrollView(
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      slivers: [
+    return RefreshIndicator(
+      color: palette.accent,
+      backgroundColor: palette.surfaceHigh,
+      onRefresh: () async {
+        if (store.driveConnected) {
+          await store.syncFromDriveSilently(force: true);
+        }
+      },
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
         SliverToBoxAdapter(
           child: SafeArea(
             bottom: false,
@@ -349,7 +357,7 @@ class _LibraryPageState extends State<LibraryPage> {
               child: EmptyState(
                 icon: Icons.library_books_rounded,
                 title: 'No games yet',
-                message: 'Add a game manually, sync Steam or RetroAchievements, or load the demo library to see Novium in action.',
+                message: 'Add a game manually, sync your library with Google Drive, or load the demo library to see Novium in action.',
                 actions: [
                   NoviumButton(
                     label: 'Add a game',
@@ -444,6 +452,7 @@ class _LibraryPageState extends State<LibraryPage> {
             ),
           ),
       ],
+      ),
     );
   }
 }

@@ -44,11 +44,19 @@ class DashboardPage extends StatelessWidget {
     final almostComplete = store.almostComplete.take(8).toList();
     final recentUnlocks = store.recentUnlocks.take(5).toList();
 
-    return CustomScrollView(
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      slivers: [
+    return RefreshIndicator(
+      color: palette.accent,
+      backgroundColor: palette.surfaceHigh,
+      onRefresh: () async {
+        if (store.driveConnected) {
+          await store.syncFromDriveSilently(force: true);
+        }
+      },
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        slivers: [
         SliverToBoxAdapter(
           child: SafeArea(
             bottom: false,
@@ -290,6 +298,7 @@ class DashboardPage extends StatelessWidget {
         ] else
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
       ],
+      ),
     );
   }
 }
@@ -338,35 +347,52 @@ class _DashboardHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 10),
-        GestureDetector(
-          onTap: onCloudTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            decoration: BoxDecoration(
-              color: palette.surfaceHigh.withValues(alpha: 0.7),
+        Semantics(
+          button: true,
+          label: driveConnected
+              ? 'Google Drive synced. Open account settings'
+              : 'Cloud sync off. Sign in with Google',
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: palette.border),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  driveConnected
-                      ? Icons.cloud_done_rounded
-                      : Icons.cloud_off_rounded,
-                  size: 15,
-                  color: driveConnected ? palette.success : palette.textMuted,
+              onTap: onCloudTap,
+              child: Ink(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 7,
                 ),
-                const SizedBox(width: 6),
-                Text(
-                  driveConnected ? 'Drive synced' : 'Cloud off',
-                  style: context.texts.labelSmall?.copyWith(
-                    fontSize: 10.5,
-                    letterSpacing: 0.2,
-                    color: driveConnected ? palette.success : palette.textMuted,
-                  ),
+                decoration: BoxDecoration(
+                  color: palette.surfaceHigh.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: palette.border),
                 ),
-              ],
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      driveConnected
+                          ? Icons.cloud_done_rounded
+                          : Icons.cloud_off_rounded,
+                      size: 15,
+                      color: driveConnected
+                          ? palette.success
+                          : palette.textMuted,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      driveConnected ? 'Drive synced' : 'Cloud off',
+                      style: context.texts.labelSmall?.copyWith(
+                        fontSize: 10.5,
+                        letterSpacing: 0.2,
+                        color: driveConnected
+                            ? palette.success
+                            : palette.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -556,7 +582,7 @@ class _HeroMiniStat extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.055),
+        color: palette.surfaceHigh.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(11),
         border: Border.all(color: palette.border),
       ),
@@ -687,7 +713,7 @@ class _PlatformBreakdownCard extends StatelessWidget {
                         fit: StackFit.expand,
                         children: [
                           ColoredBox(
-                            color: Colors.white.withValues(alpha: 0.06),
+                            color: palette.surfaceHigh.withValues(alpha: 0.8),
                           ),
                           Align(
                             alignment: Alignment.centerLeft,

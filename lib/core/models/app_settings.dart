@@ -10,6 +10,7 @@ class AppSettings {
     this.driveServerClientId = '',
     this.lastDriveSyncAt,
     this.lastDriveSyncMessage = '',
+    this.lastDriveRemoteFingerprint = '',
     this.defaultPlatformId = 'steam',
   });
 
@@ -21,6 +22,7 @@ class AppSettings {
   final String driveServerClientId;
   final DateTime? lastDriveSyncAt;
   final String lastDriveSyncMessage;
+  final String lastDriveRemoteFingerprint;
   final String defaultPlatformId;
 
   static const AppSettings defaults = AppSettings();
@@ -37,6 +39,7 @@ class AppSettings {
     String? driveServerClientId,
     Object? lastDriveSyncAt = _unset,
     String? lastDriveSyncMessage,
+    String? lastDriveRemoteFingerprint,
     String? defaultPlatformId,
   }) {
     return AppSettings(
@@ -52,6 +55,8 @@ class AppSettings {
           ? this.lastDriveSyncAt
           : lastDriveSyncAt as DateTime?,
       lastDriveSyncMessage: lastDriveSyncMessage ?? this.lastDriveSyncMessage,
+      lastDriveRemoteFingerprint:
+          lastDriveRemoteFingerprint ?? this.lastDriveRemoteFingerprint,
       defaultPlatformId: defaultPlatformId ?? this.defaultPlatformId,
     );
   }
@@ -69,6 +74,8 @@ class AppSettings {
         'lastDriveSyncAt': dateToJson(lastDriveSyncAt),
       if (lastDriveSyncMessage.isNotEmpty)
         'lastDriveSyncMessage': lastDriveSyncMessage,
+      if (lastDriveRemoteFingerprint.isNotEmpty)
+        'lastDriveRemoteFingerprint': lastDriveRemoteFingerprint,
       'defaultPlatformId': defaultPlatformId,
     };
   }
@@ -88,6 +95,9 @@ class AppSettings {
       driveServerClientId: pickString(json, ['driveServerClientId']),
       lastDriveSyncAt: parseDate(pickValue(json, ['lastDriveSyncAt'])),
       lastDriveSyncMessage: pickString(json, ['lastDriveSyncMessage']),
+      lastDriveRemoteFingerprint: pickString(json, [
+        'lastDriveRemoteFingerprint',
+      ]),
       defaultPlatformId: pickString(json, ['defaultPlatformId'], 'steam'),
     );
   }

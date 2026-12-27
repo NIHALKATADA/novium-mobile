@@ -98,8 +98,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('nav-account')));
     await tester.pumpAndSettle();
     expect(find.text('One login, every platform'), findsOneWidget);
-    expect(find.text('Set up Google Drive'), findsOneWidget);
-    expect(find.text('Sign in with Google'), findsNothing);
+    expect(find.text('Sign in with Google'), findsOneWidget);
+    expect(find.text('Set up Google Drive'), findsNothing);
+    expect(find.text('Edit OAuth client IDs'), findsNothing);
     expect(find.text('Sync all live accounts'), findsNothing);
     expect(find.text('Link Steam'), findsNothing);
     expect(find.text('Steam'), findsWidgets);
@@ -185,58 +186,33 @@ void main() {
   );
 
   testWidgets(
-    'account tab opens Google OAuth setup sheet and saves client IDs',
+    'account tab offers single-tap Google Sign-In with no manual OAuth form',
     (tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
       final store = await _buildStore();
-      await store.updateSettings(
-        store.settings.copyWith(
-          driveServerClientId: 'old-server.apps.googleusercontent.com',
-        ),
-      );
       await tester.pumpWidget(NoviumApp(store: store));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('nav-account')));
       await tester.pumpAndSettle();
 
       expect(find.text('Sign in with Google'), findsOneWidget);
-      expect(find.text('Edit OAuth client IDs'), findsOneWidget);
+      expect(find.text('Set up Google Drive'), findsNothing);
+      expect(find.text('Edit OAuth client IDs'), findsNothing);
+      expect(find.text('OAuth setup'), findsNothing);
 
-      await tester.ensureVisible(find.text('Edit OAuth client IDs'));
+      await tester.tap(find.text('Sign in with Google'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Edit OAuth client IDs'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Google Drive OAuth setup'), findsOneWidget);
-      final serverField = find.byKey(const ValueKey('oauth-server-client-id'));
-      final clientField = find.byKey(const ValueKey('oauth-client-id'));
-      expect(serverField, findsOneWidget);
-      expect(clientField, findsOneWidget);
+      expect(find.text('Google Drive OAuth setup'), findsNothing);
       expect(
-        find.textContaining('One-time Google Cloud setup'),
+        find.textContaining('not configured in this build'),
         findsOneWidget,
       );
 
-      await tester.enterText(serverField, '123-new.apps.googleusercontent.com');
-      await tester.ensureVisible(clientField);
+      await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      await tester.enterText(clientField, '456-ios.apps.googleusercontent.com');
-      await tester.tap(find.text('Save OAuth settings'));
-      await tester.pumpAndSettle();
-
-      expect(
-        store.settings.driveServerClientId,
-        '123-new.apps.googleusercontent.com',
-      );
-      expect(
-        store.settings.driveClientId,
-        '456-ios.apps.googleusercontent.com',
-      );
-      expect(find.text('Google Drive OAuth setup'), findsNothing);
-      expect(find.text('Sign in with Google'), findsOneWidget);
     },
   );
 
@@ -318,6 +294,7 @@ void main() {
         expect(find.text('Sync now'), findsOneWidget);
         expect(find.text('Restore'), findsOneWidget);
         expect(find.text('Disconnect'), findsOneWidget);
+        expect(find.text('OAuth setup'), findsNothing);
         expect(find.text('Sign in with Google'), findsNothing);
         expect(find.text('Link account'), findsNothing);
 

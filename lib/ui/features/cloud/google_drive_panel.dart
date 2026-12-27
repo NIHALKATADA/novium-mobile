@@ -1,7 +1,6 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/models/app_settings.dart';
 import '../../../core/state/store_scope.dart';
 import '../../../core/theme/novium_theme.dart';
 import '../../widgets/gradient_button.dart';
@@ -10,22 +9,6 @@ import '../../widgets/novium_toast.dart';
 import '../../widgets/sheet_scaffold.dart';
 
 enum GoogleDrivePanelVariant { account, settings }
-
-/// Opens the one-time Google OAuth client setup sheet.
-///
-/// Resolves to `true` when new client IDs were saved.
-Future<bool?> showOAuthSetupSheet(BuildContext context) {
-  return showNoviumSheet<bool>(
-    context,
-    builder: (sheetContext) {
-      final store = StoreScope.of(sheetContext);
-      return OAuthSetupSheet(
-        initialClientId: store.settings.driveClientId,
-        initialServerClientId: store.settings.driveServerClientId,
-      );
-    },
-  );
-}
 
 /// Google sign-in and Google Drive sync controls shared by the Account tab
 /// and Settings → Cloud sync.
@@ -44,18 +27,15 @@ class GoogleDrivePanel extends StatefulWidget {
 class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
   bool _busy = false;
 
-  Future<void> _openDriveSetup({bool connectAfter = false}) async {
-    final saved = await showOAuthSetupSheet(context);
-    if (saved == true && connectAfter && mounted) {
-      await _connectDrive();
-    }
-  }
-
   Future<void> _connectDrive() async {
     if (_busy) return;
     final store = StoreScope.of(context);
     if (!store.isDriveConfigured) {
-      await _openDriveSetup(connectAfter: true);
+      showNoviumToast(
+        context,
+        'Google Drive sign-in is not configured in this build yet.',
+        error: true,
+      );
       return;
     }
     setState(() => _busy = true);
@@ -184,7 +164,6 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
     final palette = context.palette;
     final settings = store.settings;
     final connected = store.driveConnected;
-    final configured = store.isDriveConfigured;
     final isAccount = widget.variant == GoogleDrivePanelVariant.account;
     final statusColor = connected ? palette.success : palette.accent;
     final lastSyncAt = settings.lastDriveSyncAt;
@@ -367,52 +346,26 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextButton.icon(
-                    onPressed: _busy ? null : () => _openDriveSetup(),
-                    icon: const Icon(Icons.settings_outlined, size: 15),
-                    label: const Text('OAuth setup'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: palette.textSecondary,
-                      textStyle: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: _busy ? null : _disconnectDrive,
+              icon: const Icon(Icons.link_off_rounded, size: 15),
+              label: const Text('Disconnect'),
+              style: TextButton.styleFrom(
+                foregroundColor: palette.textMuted,
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
                 ),
-                Expanded(
-                  child: TextButton.icon(
-                    onPressed: _busy ? null : _disconnectDrive,
-                    icon: const Icon(Icons.link_off_rounded, size: 15),
-                    label: const Text('Disconnect'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: palette.textMuted,
-                      textStyle: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ] else ...[
             NoviumButton(
-              label: configured
-                  ? (isAccount ? 'Sign in with Google' : 'Connect Google Drive')
-                  : 'Set up Google Drive',
-              icon: configured ? Icons.login_rounded : Icons.settings_outlined,
+              label: isAccount ? 'Sign in with Google' : 'Connect Google Drive',
+              icon: Icons.login_rounded,
               compact: true,
               loading: _busy,
-              onPressed: _busy
-                  ? null
-                  : (configured
-                        ? _connectDrive
-                        : () => _openDriveSetup(connectAfter: true)),
+              onPressed: _busy ? null : _connectDrive,
             ),
             const SizedBox(height: 10),
             Row(
@@ -426,9 +379,7 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                 const SizedBox(width: 7),
                 Expanded(
                   child: Text(
-                    configured
-                        ? 'Uses the drive.appdata scope - only Novium\'s hidden app folder is accessible.'
-                        : 'Add a Google OAuth client ID once, then connect with your Google account. Snapshots live in Novium\'s hidden appDataFolder.',
+                    'Uses the drive.appdata scope - only Novium\'s hidden app folder is accessible.',
                     style: context.texts.bodySmall?.copyWith(
                       color: palette.textMuted,
                       fontSize: 11.5,
@@ -438,13 +389,6 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                 ),
               ],
             ),
-            if (configured) ...[
-              const SizedBox(height: 2),
-              TextButton(
-                onPressed: _busy ? null : () => _openDriveSetup(),
-                child: const Text('Edit OAuth client IDs'),
-              ),
-            ],
           ],
         ],
       ),
@@ -516,161 +460,6 @@ class _RestoreOption extends StatelessWidget {
             Icon(Icons.chevron_right_rounded, color: palette.textMuted),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// One-time Google Cloud OAuth client setup for Google Sign-In.
-class OAuthSetupSheet extends StatefulWidget {
-  const OAuthSetupSheet({
-    super.key,
-    required this.initialClientId,
-    required this.initialServerClientId,
-  });
-
-  final String initialClientId;
-  final String initialServerClientId;
-
-  @override
-  State<OAuthSetupSheet> createState() => _OAuthSetupSheetState();
-}
-
-class _OAuthSetupSheetState extends State<OAuthSetupSheet> {
-  late final TextEditingController _clientIdController;
-  late final TextEditingController _serverClientIdController;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _clientIdController = TextEditingController(text: widget.initialClientId);
-    _serverClientIdController = TextEditingController(
-      text: widget.initialServerClientId,
-    );
-  }
-
-  @override
-  void dispose() {
-    _clientIdController.dispose();
-    _serverClientIdController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    final store = StoreScope.of(context);
-    final clientId = _clientIdController.text.trim();
-    final serverClientId = _serverClientIdController.text.trim();
-    if (clientId.isEmpty && serverClientId.isEmpty) {
-      showNoviumToast(
-        context,
-        'Add at least one OAuth client ID.',
-        error: true,
-      );
-      return;
-    }
-    setState(() => _saving = true);
-    final AppSettings updated = store.settings.copyWith(
-      driveClientId: clientId,
-      driveServerClientId: serverClientId,
-    );
-    await store.updateSettings(updated);
-    if (mounted) Navigator.of(context).pop(true);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return NoviumSheet(
-      title: 'Google Drive OAuth setup',
-      subtitle: 'Enable Google Sign-In for Novium',
-      heightFactor: 0.86,
-      footer: Row(
-        children: [
-          Expanded(
-            child: NoviumButton(
-              label: 'Cancel',
-              variant: NoviumButtonVariant.secondary,
-              onPressed: _saving
-                  ? null
-                  : () => Navigator.of(context).maybePop(),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 2,
-            child: NoviumButton(
-              label: 'Save OAuth settings',
-              icon: Icons.check_rounded,
-              loading: _saving,
-              onPressed: _save,
-            ),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: palette.accent.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: palette.accent.withValues(alpha: 0.22)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'One-time Google Cloud setup',
-                  style: context.texts.titleSmall?.copyWith(fontSize: 13.5),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '1. Create a project at console.cloud.google.com\n'
-                  '2. Enable the Google Drive API and configure the OAuth consent screen\n'
-                  '3. Create an Android OAuth client for com.novium.novium_mobile (with your signing SHA-1) and a Web client. Paste the Web client ID as the server client ID below.\n'
-                  '4. For iOS, create an iOS client for com.novium.noviumMobile and paste its client ID.',
-                  style: context.texts.bodySmall?.copyWith(
-                    color: palette.textSecondary,
-                    fontSize: 11.5,
-                    height: 1.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SheetLabel('Web / Server OAuth Client ID (Android, Web)'),
-          TextField(
-            key: const ValueKey('oauth-server-client-id'),
-            controller: _serverClientIdController,
-            autocorrect: false,
-            decoration: const InputDecoration(
-              hintText: '1234567890-xxxx.apps.googleusercontent.com',
-              prefixIcon: Icon(Icons.key_rounded),
-            ),
-          ),
-          const SheetLabel('iOS / Native OAuth Client ID (optional)'),
-          TextField(
-            key: const ValueKey('oauth-client-id'),
-            controller: _clientIdController,
-            autocorrect: false,
-            decoration: const InputDecoration(
-              hintText: '1234567890-yyyy.apps.googleusercontent.com',
-              prefixIcon: Icon(Icons.phone_iphone_rounded),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'These IDs identify the app; they are not secrets. You can also bake them in at build time with --dart-define=GOOGLE_SERVER_CLIENT_ID=... and --dart-define=GOOGLE_CLIENT_ID=...',
-            style: context.texts.bodySmall?.copyWith(
-              color: palette.textMuted,
-              fontSize: 11.5,
-              height: 1.4,
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -44,6 +44,18 @@ class DriveUploadResult {
   final DateTime? modifiedTime;
 }
 
+class DriveFileMetadata {
+  const DriveFileMetadata({
+    required this.fileId,
+    this.modifiedTime,
+    this.size,
+  });
+
+  final String fileId;
+  final DateTime? modifiedTime;
+  final int? size;
+}
+
 typedef DriveAuthHeadersProvider = Future<Map<String, String>> Function({
   required bool interactive,
 });
@@ -225,6 +237,29 @@ class GoogleDriveService {
     );
   }
 
+  Future<DriveFileMetadata?> fetchRemoteMetadata({
+    String clientId = '',
+    String serverClientId = '',
+    bool interactive = false,
+  }) async {
+    final headers = await _headers(
+      clientId: clientId,
+      serverClientId: serverClientId,
+      interactive: interactive,
+    );
+    final existing = await _findSyncFile(headers);
+    if (existing == null) return null;
+    final rawSize = existing.raw['size'];
+    final size = rawSize is num
+        ? rawSize.toInt()
+        : int.tryParse(rawSize?.toString() ?? '');
+    return DriveFileMetadata(
+      fileId: existing.id,
+      modifiedTime: parseDate(pickValue(existing.raw, ['modifiedTime'])),
+      size: size,
+    );
+  }
+
   Future<DriveRemoteSnapshot?> downloadSnapshot({
     String clientId = '',
     String serverClientId = '',
@@ -314,7 +349,7 @@ class GoogleDriveService {
     final resolvedServer = _resolveServerClientId(serverClientId);
     if (resolvedClient.isEmpty && resolvedServer.isEmpty) {
       throw DriveNotConfiguredException(
-        'Google Drive is not configured yet. Add a Google OAuth client ID to enable sync.',
+        'Google Drive sign-in is not configured in this build yet.',
       );
     }
     final initKey = '$resolvedClient|$resolvedServer';
