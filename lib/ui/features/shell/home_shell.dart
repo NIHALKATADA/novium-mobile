@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/state/app_store.dart';
+import '../../../core/state/store_scope.dart';
 import '../../../core/theme/novium_theme.dart';
 import '../../widgets/page_heading.dart';
 import '../accounts/account_page.dart';
@@ -15,12 +17,41 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final PageController _pageController = PageController();
+  AppStore? _store;
+  bool _scheduledInitialDriveSync = false;
   int _index = 0;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _store = StoreScope.of(context);
+    if (!_scheduledInitialDriveSync) {
+      _scheduledInitialDriveSync = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _store?.syncFromDriveSilently();
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _store?.syncFromDriveSilently();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     super.dispose();
   }

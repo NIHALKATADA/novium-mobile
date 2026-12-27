@@ -62,9 +62,12 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
     try {
       final info = await store.connectDrive();
       if (!mounted) return;
+      final message = store.settings.lastDriveSyncMessage;
       showNoviumToast(
         context,
-        'Connected Google Drive for ${info.email}.',
+        message.isNotEmpty
+            ? message
+            : 'Connected Google Drive for ${info.email}.',
         success: true,
       );
     } catch (error) {

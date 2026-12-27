@@ -431,4 +431,81 @@ void main() {
     );
     expect(store.settings.lastDriveSyncAt, isNotNull);
   });
+
+  test('Google Drive connect restores desktop snapshot and silent pull merges updates', () async {
+    var modified = '2026-12-27T10:00:00.000Z';
+    Game game(String id, String title) => Game(
+      id: id,
+      title: title,
+      platform: GamePlatform.pc,
+      addedAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
+    );
+    var stored = SnapshotCodec().encode(
+      games: [
+        game('d1', 'Black Myth Wukong'),
+        game('d2', 'Phantom Blade Zero'),
+      ],
+      accounts: const [],
+    );
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (path == '/drive/v3/files' && request.method == 'GET') {
+        return http.Response(
+          jsonEncode({
+            'files': [
+              {
+                'id': 'file-1',
+                'name': 'novium-sync.json',
+                'modifiedTime': modified,
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (path == '/drive/v3/files/file-1' && request.method == 'GET') {
+        return http.Response(stored, 200);
+      }
+      return http.Response('not found', 404);
+    });
+    final drive = GoogleDriveService(
+      client: client,
+      authHeadersProvider: ({required bool interactive}) async => {
+        'Authorization': 'Bearer test',
+      },
+      accountProvider: ({required bool interactive}) async =>
+          const DriveAccountInfo(email: 'nihal@example.com'),
+    );
+    final store = AppStore(
+      storage: MemoryKeyValueStore(),
+      steam: SteamService(client: _steamMock()),
+      drive: drive,
+    );
+    await store.init();
+    await store.updateSettings(
+      store.settings.copyWith(driveServerClientId: 'test-web-client'),
+    );
+
+    await store.connectDrive();
+    expect(store.games.map((g) => g.title), containsAll(['Black Myth Wukong', 'Phantom Blade Zero']));
+    expect(store.settings.lastDriveSyncMessage, contains('Restored 2 games'));
+
+    stored = SnapshotCodec().encode(
+      games: [
+        game('d1', 'Black Myth Wukong'),
+        game('d2', 'Phantom Blade Zero'),
+        game('d3', 'Chrono Trigger'),
+      ],
+      accounts: const [],
+    );
+    modified = '2026-12-27T11:00:00.000Z';
+    await store.syncFromDriveSilently();
+    expect(store.games.length, 3);
+    expect(store.settings.lastDriveSyncMessage, contains('Restored 1 game from Google Drive'));
+    expect(store.settings.lastDriveSyncAt, DateTime.utc(2026, 12, 27, 11));
+
+    await store.syncFromDriveSilently();
+    expect(store.games.length, 3);
+  });
 }

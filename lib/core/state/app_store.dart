@@ -97,6 +97,8 @@ class AppStore extends ChangeNotifier {
   final Set<String> _syncingAccountIds = {};
   final Map<String, String> _syncProgress = {};
   final Set<String> _syncingGameIds = {};
+  bool _silentDrivePullInFlight = false;
+  String? _lastAppliedRemoteFingerprint;
 
   static Future<AppStore> create({
     SteamService? steam,
@@ -1238,7 +1240,104 @@ class AppStore extends ChangeNotifier {
     );
     notifyListeners();
     await _saveSettings();
+    await _restoreSnapshotAfterConnect(info);
     return info;
+  }
+
+  Future<void> _restoreSnapshotAfterConnect(DriveAccountInfo info) async {
+    try {
+      final remote = await drive.downloadSnapshot(
+        clientId: _settings.driveClientId,
+        serverClientId: _settings.driveServerClientId,
+        interactive: false,
+      );
+      if (remote == null) {
+        _settings = _settings.copyWith(
+          lastDriveSyncMessage:
+              'Connected ${info.email} · Waiting for the first desktop sync',
+        );
+        notifyListeners();
+        await _saveSettings();
+        return;
+      }
+      final before = _libraryFingerprint();
+      final summary = await importSnapshotJson(remote.json, merge: true);
+      _lastAppliedRemoteFingerprint = _remoteSnapshotFingerprint(remote);
+      final changed = before != _libraryFingerprint();
+      _settings = _settings.copyWith(
+        lastDriveSyncAt: (remote.modifiedTime ?? DateTime.now()).toUtc(),
+        lastDriveSyncMessage:
+            'Connected ${info.email} · ${_describeDriveRestore(summary, changed: changed)}',
+      );
+      notifyListeners();
+      await _saveSettings();
+    } catch (error) {
+      _settings = _settings.copyWith(
+        lastDriveSyncMessage:
+            'Connected ${info.email} · Could not read Google Drive snapshot yet: ${describeError(error)}',
+      );
+      notifyListeners();
+      await _saveSettings();
+    }
+  }
+
+  /// Silently merges the latest desktop snapshot from Google Drive.
+  ///
+  /// Called when the app opens or returns to the foreground while Google Drive
+  /// is connected. Failures are intentionally swallowed so background refreshes
+  /// never interrupt the user; the manual Restore action surfaces errors.
+  Future<void> syncFromDriveSilently() async {
+    if (_silentDrivePullInFlight) return;
+    if (!driveConnected || !isDriveConfigured) return;
+    _silentDrivePullInFlight = true;
+    try {
+      final remote = await drive.downloadSnapshot(
+        clientId: _settings.driveClientId,
+        serverClientId: _settings.driveServerClientId,
+        interactive: false,
+      );
+      if (remote == null) return;
+      final fingerprint = _remoteSnapshotFingerprint(remote);
+      if (fingerprint == _lastAppliedRemoteFingerprint) return;
+      final before = _libraryFingerprint();
+      final summary = await importSnapshotJson(remote.json, merge: true);
+      _lastAppliedRemoteFingerprint = fingerprint;
+      final changed = before != _libraryFingerprint();
+      if (!changed) return;
+      _settings = _settings.copyWith(
+        lastDriveSyncAt: (remote.modifiedTime ?? DateTime.now()).toUtc(),
+        lastDriveSyncMessage: _describeDriveRestore(summary, changed: true),
+      );
+      notifyListeners();
+      await _saveSettings();
+    } catch (_) {
+      // Background refresh: keep the current state and retry on the next resume.
+    } finally {
+      _silentDrivePullInFlight = false;
+    }
+  }
+
+  String _remoteSnapshotFingerprint(DriveRemoteSnapshot remote) {
+    final modified = remote.modifiedTime?.toUtc().millisecondsSinceEpoch ?? 0;
+    return '${remote.fileId}|$modified|${remote.json.length}|${remote.json.hashCode}';
+  }
+
+  String _libraryFingerprint() {
+    return jsonEncode({
+      'games': [for (final game in _games) game.toJson()],
+      'accounts': [
+        for (final account in _accounts) account.toJson(includeSecrets: false),
+      ],
+    });
+  }
+
+  String _describeDriveRestore(ImportSummary summary, {required bool changed}) {
+    if (!changed) return 'Library is up to date with Google Drive';
+    final added = summary.gamesAdded;
+    if (added > 0) {
+      return 'Restored $added game${added == 1 ? '' : 's'} from Google Drive';
+    }
+    return 'Synced updates from Google Drive';
   }
 
   Future<void> disconnectDrive() async {
@@ -1287,6 +1386,7 @@ class AppStore extends ChangeNotifier {
       );
     }
     final summary = await importSnapshotJson(remote.json, merge: merge);
+    _lastAppliedRemoteFingerprint = _remoteSnapshotFingerprint(remote);
     final now = DateTime.now().toUtc();
     _settings = _settings.copyWith(
       lastDriveSyncAt: now,

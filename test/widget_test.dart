@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:novium_mobile/app.dart';
 import 'package:novium_mobile/core/models/game.dart';
@@ -246,6 +248,15 @@ void main() {
     addTearDown(tester.view.reset);
 
     final drive = GoogleDriveService(
+      client: MockClient((request) async {
+        if (request.url.path == '/drive/v3/files') {
+          return http.Response('{"files":[]}', 200);
+        }
+        return http.Response('not found', 404);
+      }),
+      authHeadersProvider: ({required bool interactive}) async => {
+        'Authorization': 'Bearer test',
+      },
       accountProvider: ({required bool interactive}) async =>
           const DriveAccountInfo(
             email: 'player@gmail.com',
