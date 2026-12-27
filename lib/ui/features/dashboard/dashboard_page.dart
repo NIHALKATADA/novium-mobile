@@ -617,14 +617,17 @@ class _QuickAction extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.texts.titleSmall?.copyWith(
-                fontSize: 12,
-                letterSpacing: -0.1,
-                color: palette.textPrimary,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: context.texts.titleSmall?.copyWith(
+                  fontSize: 12,
+                  letterSpacing: -0.1,
+                  color: palette.textPrimary,
+                ),
               ),
             ),
           ),
