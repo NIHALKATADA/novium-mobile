@@ -91,7 +91,8 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
               _RestoreOption(
                 icon: Icons.merge_rounded,
                 title: 'Merge with this library',
-                subtitle: 'Keeps local games and adds anything new or updated from Drive.',
+                subtitle:
+                    'Keeps local games and adds anything new or updated from Drive.',
                 accent: palette.accent,
                 onTap: () => Navigator.of(sheetContext).pop(true),
               ),
@@ -128,6 +129,7 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
   }
 
   Future<void> _disconnectDrive() async {
+    if (_busy) return;
     final store = StoreScope.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -169,41 +171,34 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
     final lastSyncAt = settings.lastDriveSyncAt;
 
     return NoviumCard(
-      padding: EdgeInsets.all(isAccount ? 18 : 16),
-      borderRadius: isAccount ? 26 : 24,
+      padding: const EdgeInsets.all(15),
+      borderRadius: 14,
       borderColor: connected
-          ? palette.success.withValues(alpha: 0.22)
-          : (isAccount
-                ? palette.accent.withValues(alpha: 0.2)
-                : palette.border),
+          ? palette.success.withValues(alpha: 0.25)
+          : palette.border,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
               Container(
-                width: isAccount ? 52 : 44,
-                height: isAccount ? 52 : 44,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
-                  color: isAccount && !connected
-                      ? null
-                      : statusColor.withValues(alpha: 0.13),
-                  gradient: isAccount && !connected
-                      ? palette.accentGradient
-                      : null,
-                  borderRadius: BorderRadius.circular(isAccount ? 16 : 13),
+                  color: connected
+                      ? palette.success.withValues(alpha: 0.12)
+                      : palette.surfaceHigh,
+                  borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: isAccount && !connected
-                        ? Colors.transparent
-                        : statusColor.withValues(alpha: 0.24),
+                    color: connected
+                        ? palette.success.withValues(alpha: 0.3)
+                        : palette.border,
                   ),
                 ),
                 child: Icon(
                   connected ? Icons.cloud_done_rounded : Icons.cloud_outlined,
-                  color: isAccount && !connected
-                      ? inkOn(palette.accent)
-                      : statusColor,
-                  size: isAccount ? 26 : 22,
+                  color: connected ? statusColor : palette.accent,
+                  size: 20,
                 ),
               ),
               const SizedBox(width: 12),
@@ -211,19 +206,17 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
-                          child: Text(
-                            'Google Drive',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.texts.titleMedium?.copyWith(
-                              fontSize: isAccount ? 15.5 : null,
-                            ),
-                          ),
+                        Text(
+                          'Google Drive',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.texts.titleMedium,
                         ),
-                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -231,16 +224,16 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                           ),
                           decoration: BoxDecoration(
                             color: connected
-                                ? palette.success.withValues(alpha: 0.13)
+                                ? palette.success.withValues(alpha: 0.12)
                                 : palette.surfaceHigh,
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            connected ? 'CONNECTED' : 'NOT CONNECTED',
+                            connected ? 'Connected' : 'Not connected',
                             style: TextStyle(
-                              fontSize: 8.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.65,
+                              fontFamily: 'Inter',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
                               color: connected
                                   ? palette.success
                                   : palette.textMuted,
@@ -249,13 +242,13 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
                       connected
                           ? (settings.driveEmail ?? 'Google account')
                           : (isAccount
                                 ? 'Sign in with Google to sync Novium'
-                                : 'Private app folder sync for your JSON snapshots'),
+                                : 'Private app folder sync for your snapshots'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.texts.bodySmall?.copyWith(
@@ -271,12 +264,12 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
             ],
           ),
           if (settings.lastDriveSyncMessage.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 11),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: palette.surfaceHigh.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(12),
+                color: palette.surfaceHigh,
+                borderRadius: BorderRadius.circular(9),
                 border: Border.all(color: palette.border),
               ),
               child: Row(
@@ -286,7 +279,7 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                     padding: const EdgeInsets.only(top: 1),
                     child: Icon(
                       Icons.sync_rounded,
-                      size: 14,
+                      size: 13.5,
                       color: palette.textMuted,
                     ),
                   ),
@@ -346,7 +339,7 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             TextButton.icon(
               onPressed: _busy ? null : _disconnectDrive,
               icon: const Icon(Icons.link_off_rounded, size: 15),
@@ -354,6 +347,7 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
               style: TextButton.styleFrom(
                 foregroundColor: palette.textMuted,
                 textStyle: const TextStyle(
+                  fontFamily: 'Inter',
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -367,23 +361,23 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
               loading: _busy,
               onPressed: _busy ? null : _connectDrive,
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 9),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
                   Icons.lock_outline_rounded,
-                  size: 14,
+                  size: 13.5,
                   color: palette.textMuted,
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Uses the drive.appdata scope - only Novium\'s hidden app folder is accessible.',
+                    'Uses drive.appdata — only Novium\'s hidden app folder is accessible.',
                     style: context.texts.bodySmall?.copyWith(
                       color: palette.textMuted,
-                      fontSize: 11.5,
-                      height: 1.38,
+                      fontSize: 11,
+                      height: 1.35,
                     ),
                   ),
                 ),
@@ -415,25 +409,25 @@ class _RestoreOption extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return InkWell(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: palette.surfaceHigh.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(18),
+          color: palette.surfaceHigh,
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: palette.border),
         ),
         child: Row(
           children: [
             Container(
-              width: 38,
-              height: 38,
+              width: 36,
+              height: 36,
               decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.13),
-                borderRadius: BorderRadius.circular(12),
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(9),
               ),
-              child: Icon(icon, color: accent, size: 19),
+              child: Icon(icon, color: accent, size: 18),
             ),
             const SizedBox(width: 12),
             Expanded(

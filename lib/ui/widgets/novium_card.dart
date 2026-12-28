@@ -7,11 +7,11 @@ class NoviumCard extends StatelessWidget {
   const NoviumCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(18),
+    this.padding = const EdgeInsets.all(16),
     this.margin,
     this.onTap,
     this.onLongPress,
-    this.borderRadius = 24,
+    this.borderRadius = 14,
     this.backgroundColor,
     this.gradient,
     this.borderColor,
@@ -40,28 +40,18 @@ class NoviumCard extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: gradient == null ? (backgroundColor ?? palette.surface) : null,
-        gradient:
-            gradient ??
-            LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                palette.surface,
-                Color.lerp(palette.surface, palette.bg, 0.35)!,
-              ],
-            ),
+        gradient: gradient,
         borderRadius: radius,
         border: Border.all(color: borderColor ?? palette.border),
-        boxShadow: [
-          if (elevated || glowColor != null)
-            BoxShadow(
-              color: (glowColor ?? Colors.black).withValues(
-                alpha: glowColor != null ? 0.22 : 0.3,
-              ),
-              blurRadius: glowColor != null ? 28 : 24,
-              offset: const Offset(0, 12),
-            ),
-        ],
+        boxShadow: elevated
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.35),
+                  blurRadius: 18,
+                  offset: const Offset(0, 8),
+                ),
+              ]
+            : null,
       ),
       child: child,
     );
@@ -69,7 +59,7 @@ class NoviumCard extends StatelessWidget {
     return PressableScale(
       onTap: onTap,
       onLongPress: onLongPress,
-      scale: 0.985,
+      scale: 0.988,
       borderRadius: radius,
       child: container,
     );
@@ -82,7 +72,7 @@ class SectionHeader extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.trailing,
-    this.padding = const EdgeInsets.fromLTRB(4, 0, 4, 12),
+    this.padding = const EdgeInsets.fromLTRB(2, 0, 2, 10),
   });
 
   final String title;
@@ -96,7 +86,7 @@ class SectionHeader extends StatelessWidget {
     return Padding(
       padding: padding,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             child: Column(
@@ -104,14 +94,15 @@ class SectionHeader extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: context.texts.titleLarge?.copyWith(fontSize: 17),
+                  style: context.texts.titleLarge?.copyWith(fontSize: 15.5),
                 ),
                 if (subtitle != null) ...[
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
                     subtitle!,
                     style: context.texts.bodySmall?.copyWith(
                       color: palette.textMuted,
+                      fontSize: 11.5,
                     ),
                   ),
                 ],

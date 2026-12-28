@@ -46,7 +46,7 @@ extension GamePlatformStyle on GamePlatform {
       case GamePlatform.android:
         return const Color(0xFF3DDC84);
       case GamePlatform.emulator:
-        return const Color(0xFFC084FC);
+        return const Color(0xFF2DD4BF);
       case GamePlatform.pc:
         return const Color(0xFF38BDF8);
       case GamePlatform.other:
@@ -81,6 +81,8 @@ extension AccountProviderStyle on AccountProvider {
         return Icons.videogame_asset_rounded;
       case AccountProvider.xbox:
         return Icons.extension_rounded;
+      case AccountProvider.unknown:
+        return Icons.link_rounded;
     }
   }
 
@@ -96,6 +98,8 @@ extension AccountProviderStyle on AccountProvider {
         return const Color(0xFF60A5FA);
       case AccountProvider.xbox:
         return const Color(0xFF4ADE80);
+      case AccountProvider.unknown:
+        return const Color(0xFFA1A1B5);
     }
   }
 
@@ -111,6 +115,8 @@ extension AccountProviderStyle on AccountProvider {
         return 'Link your PSN profile; PSN has no public trophies API for third-party apps.';
       case AccountProvider.xbox:
         return 'Link your Xbox profile; Xbox achievements require Microsoft OAuth.';
+      case AccountProvider.unknown:
+        return 'Unrecognized account provider.';
     }
   }
 
@@ -126,6 +132,8 @@ extension AccountProviderStyle on AccountProvider {
         return 'PSN ID';
       case AccountProvider.xbox:
         return 'Xbox gamertag';
+      case AccountProvider.unknown:
+        return 'Account ID';
     }
   }
 }

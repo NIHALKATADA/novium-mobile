@@ -91,6 +91,8 @@ class AppStore extends ChangeNotifier {
 
   List<Game> _games = [];
   List<Account> _accounts = [];
+  List<Game> _gamesView = const [];
+  List<Account> _accountsView = const [];
   AppSettings _settings = AppSettings.defaults;
   bool _hydrated = false;
   bool _syncingAll = false;
@@ -115,7 +117,13 @@ class AppStore extends ChangeNotifier {
 
   void _setGames(List<Game> next) {
     _games = next;
+    _gamesView = List.unmodifiable(next);
     _derivedCacheDirty = true;
+  }
+
+  void _setAccounts(List<Account> next) {
+    _accounts = next;
+    _accountsView = List.unmodifiable(next);
   }
 
   void _ensureDerivedCache() {
@@ -155,10 +163,20 @@ class AppStore extends ChangeNotifier {
     }
 
     continueList.sort((a, b) {
-      final aDate = a.lastPlayedAt ?? a.updatedAt;
-      final bDate = b.lastPlayedAt ?? b.updatedAt;
-      final byDate = bDate.compareTo(aDate);
-      if (byDate != 0) return byDate;
+      final aPlayed = a.lastPlayedAt;
+      final bPlayed = b.lastPlayedAt;
+      if (aPlayed != null && bPlayed != null) {
+        final byPlayed = bPlayed.compareTo(aPlayed);
+        if (byPlayed != 0) return byPlayed;
+      } else if (aPlayed != null) {
+        return -1;
+      } else if (bPlayed != null) {
+        return 1;
+      }
+      final byPlaytime = b.playtimeMinutes.compareTo(a.playtimeMinutes);
+      if (byPlaytime != 0) return byPlaytime;
+      final byUpdated = b.updatedAt.compareTo(a.updatedAt);
+      if (byUpdated != 0) return byUpdated;
       return b.completionPercent.compareTo(a.completionPercent);
     });
     almostList.sort(
@@ -199,8 +217,8 @@ class AppStore extends ChangeNotifier {
   }
 
   bool get hydrated => _hydrated;
-  List<Game> get games => List.unmodifiable(_games);
-  List<Account> get accounts => List.unmodifiable(_accounts);
+  List<Game> get games => _gamesView;
+  List<Account> get accounts => _accountsView;
   AppSettings get settings => _settings;
   bool get isSyncingAll => _syncingAll;
   String get syncAllMessage => _syncAllMessage;
@@ -324,35 +342,75 @@ class AppStore extends ChangeNotifier {
 
     final rawGames = loaded[1];
     if (rawGames != null && rawGames.trim().isNotEmpty) {
+      List<dynamic>? decodedList;
       try {
         final decoded = jsonDecode(rawGames);
-        if (decoded is List) {
-          _setGames(
-            decoded
-                .whereType<Map>()
-                .map((entry) => Game.fromJson(Map<String, dynamic>.from(entry)))
-                .toList(),
-          );
-        }
-      } catch (_) {
+        if (decoded is List) decodedList = decoded;
+      } catch (_) {}
+      if (decodedList == null) {
         await storage.write('$_gamesKey.corrupt', rawGames);
         _setGames([]);
+      } else {
+        final games = <Game>[];
+        final seenIds = <String>{};
+        var skipped = 0;
+        for (final entry in decodedList) {
+          if (entry is! Map) {
+            skipped++;
+            continue;
+          }
+          try {
+            final game = Game.fromJson(Map<String, dynamic>.from(entry));
+            final id = game.id.trim();
+            if (id.isEmpty || !seenIds.add(id)) {
+              skipped++;
+              continue;
+            }
+            games.add(game);
+          } catch (_) {
+            skipped++;
+          }
+        }
+        if (skipped > 0) {
+          await storage.write('$_gamesKey.corrupt', rawGames);
+        }
+        _setGames(games);
       }
     }
     final rawAccounts = loaded[2];
     if (rawAccounts != null && rawAccounts.trim().isNotEmpty) {
+      List<dynamic>? decodedAccounts;
       try {
         final decoded = jsonDecode(rawAccounts);
-        if (decoded is List) {
-          _accounts = decoded
-              .whereType<Map>()
-              .map(
-                (entry) => Account.fromJson(Map<String, dynamic>.from(entry)),
-              )
-              .toList();
+        if (decoded is List) decodedAccounts = decoded;
+      } catch (_) {}
+      if (decodedAccounts == null) {
+        await storage.write('$_accountsKey.corrupt', rawAccounts);
+        _setAccounts([]);
+      } else {
+        final accounts = <Account>[];
+        final seenIds = <String>{};
+        var skipped = 0;
+        for (final entry in decodedAccounts) {
+          if (entry is! Map) {
+            skipped++;
+            continue;
+          }
+          try {
+            final account = Account.fromJson(Map<String, dynamic>.from(entry));
+            if (account.id.trim().isEmpty || !seenIds.add(account.id.trim())) {
+              skipped++;
+              continue;
+            }
+            accounts.add(account);
+          } catch (_) {
+            skipped++;
+          }
         }
-      } catch (_) {
-        _accounts = [];
+        if (skipped > 0) {
+          await storage.write('$_accountsKey.corrupt', rawAccounts);
+        }
+        _setAccounts(accounts);
       }
     }
     _hydrated = true;
@@ -552,7 +610,7 @@ class AppStore extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> addAccount(Account account) async {
-    _accounts = [..._accounts, account];
+    _setAccounts([..._accounts, account]);
     notifyListeners();
     await _saveAccounts();
   }
@@ -562,13 +620,13 @@ class AppStore extends ChangeNotifier {
     if (index < 0) return;
     final next = [..._accounts];
     next[index] = account;
-    _accounts = next;
+    _setAccounts(next);
     notifyListeners();
     await _saveAccounts();
   }
 
   Future<void> deleteAccount(String id) async {
-    _accounts = _accounts.where((account) => account.id != id).toList();
+    _setAccounts(_accounts.where((account) => account.id != id).toList());
     final nextGames = _games.map((game) {
       if (game.sourceAccountId != id) return game;
       return game.copyWith(sourceAccountId: null);
@@ -616,25 +674,45 @@ class AppStore extends ChangeNotifier {
             '${account.provider.label} does not support live sync.',
           );
       }
-      final patchedAccount = (outcome.accountPatch ?? account).copyWith(
-        lastSyncedAt: DateTime.now().toUtc(),
-        lastSyncMessage: outcome.result.message,
-      );
-      _replaceAccount(patchedAccount);
+      final freshAccount = accountById(accountId);
+      if (freshAccount != null) {
+        var patched = freshAccount;
+        final patch = outcome.accountPatch;
+        if (patch != null) {
+          patched = patched.copyWith(
+            label: patch.label != account.label ? patch.label : patched.label,
+            handle: patch.handle != account.handle
+                ? patch.handle
+                : patched.handle,
+            profileUrl: patch.profileUrl != account.profileUrl
+                ? patch.profileUrl
+                : patched.profileUrl,
+          );
+        }
+        patched = patched.copyWith(
+          lastSyncedAt: DateTime.now().toUtc(),
+          lastSyncMessage: outcome.result.message,
+        );
+        _replaceAccount(patched);
+      }
       _syncProgress[accountId] = outcome.result.message;
       await _saveGames();
       await _saveAccounts();
       return outcome.result;
     } catch (error) {
       final message = describeError(error);
-      _replaceAccount(
-        account.copyWith(lastSyncMessage: 'Sync failed: $message'),
-      );
+      final freshAccount = accountById(accountId);
+      if (freshAccount != null) {
+        _replaceAccount(
+          freshAccount.copyWith(lastSyncMessage: 'Sync failed: $message'),
+        );
+      }
       _syncProgress[accountId] = 'Sync failed: $message';
       await _saveAccounts();
       rethrow;
     } finally {
       _syncingAccountIds.remove(accountId);
+      _syncProgress.remove(accountId);
       notifyListeners();
     }
   }
@@ -666,26 +744,29 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
     var succeeded = 0;
     final errors = <String>[];
-    for (final account in configured) {
-      _syncAllMessage = 'Syncing ${account.displayName}...';
-      onProgress?.call(_syncAllMessage);
-      notifyListeners();
-      try {
-        final result = await syncAccount(
-          account.id,
-          onProgress: (message) {
-            _syncAllMessage = '${account.displayName}: $message';
-            onProgress?.call(_syncAllMessage);
-            notifyListeners();
-          },
-        );
-        succeeded++;
-        _syncAllMessage = result.message;
-      } catch (error) {
-        errors.add('${account.provider.label}: ${describeError(error)}');
+    try {
+      for (final account in configured) {
+        _syncAllMessage = 'Syncing ${account.displayName}...';
+        onProgress?.call(_syncAllMessage);
+        notifyListeners();
+        try {
+          final result = await syncAccount(
+            account.id,
+            onProgress: (message) {
+              _syncAllMessage = '${account.displayName}: $message';
+              onProgress?.call(_syncAllMessage);
+              notifyListeners();
+            },
+          );
+          succeeded++;
+          _syncAllMessage = result.message;
+        } catch (error) {
+          errors.add('${account.provider.label}: ${describeError(error)}');
+        }
       }
+    } finally {
+      _syncingAll = false;
     }
-    _syncingAll = false;
     final skipped = liveAccounts.length - configured.length;
     final buffer = StringBuffer(
       'Synced $succeeded of ${configured.length} live account${configured.length == 1 ? '' : 's'}',
@@ -1034,7 +1115,7 @@ class AppStore extends ChangeNotifier {
     if (index < 0) return;
     final next = [..._accounts];
     next[index] = account;
-    _accounts = next;
+    _setAccounts(next);
   }
 
   // ---------------------------------------------------------------------------
@@ -1092,6 +1173,7 @@ class AppStore extends ChangeNotifier {
     Game incoming, {
     bool preserveExistingTitle = true,
     bool preferExistingPlatform = true,
+    bool allowCoverReplacement = false,
   }) {
     final achievements = _mergeAchievements(
       existing.achievements,
@@ -1131,9 +1213,13 @@ class AppStore extends ChangeNotifier {
           ? existing.platformDetail
           : incoming.platformDetail,
       status: status,
-      coverUrl: (existing.coverUrl?.trim().isNotEmpty ?? false)
-          ? existing.coverUrl
-          : incoming.coverUrl,
+      coverUrl: _preferCoverUrl(
+        existing.coverUrl,
+        incoming.coverUrl,
+        existingUpdatedAt: existing.updatedAt,
+        incomingUpdatedAt: incoming.updatedAt,
+        allowTimestampReplacement: allowCoverReplacement,
+      ),
       playtimeMinutes: math.max(
         existing.playtimeMinutes,
         incoming.playtimeMinutes,
@@ -1158,26 +1244,31 @@ class AppStore extends ChangeNotifier {
     List<Achievement> existing,
     List<Achievement> incoming,
   ) {
-    if (incoming.isEmpty) return existing;
-    if (existing.isEmpty) return incoming;
+    if (existing.isEmpty && incoming.isEmpty) return const [];
     final map = <String, Achievement>{};
     final order = <String>[];
+    final seen = <String>{};
     for (final achievement in existing) {
-      map[achievement.id] = achievement;
-      order.add(achievement.id);
+      final id = achievement.id.trim();
+      if (id.isEmpty || !seen.add(id)) continue;
+      map[id] = achievement;
+      order.add(id);
     }
     for (final achievement in incoming) {
-      final previous = map[achievement.id];
+      final id = achievement.id.trim();
+      if (id.isEmpty) continue;
+      final previous = map[id];
       if (previous == null) {
-        map[achievement.id] = achievement;
-        order.add(achievement.id);
+        if (!seen.add(id)) continue;
+        map[id] = achievement;
+        order.add(id);
         continue;
       }
       final unlocked = previous.unlocked || achievement.unlocked;
       final unlockedAt = previous.unlocked
           ? (previous.unlockedAt ?? achievement.unlockedAt)
           : (achievement.unlocked ? achievement.unlockedAt : null);
-      map[achievement.id] = achievement.copyWith(
+      map[id] = achievement.copyWith(
         id: previous.id,
         name: achievement.name.isNotEmpty ? achievement.name : previous.name,
         description: achievement.description.isNotEmpty
@@ -1192,6 +1283,36 @@ class AppStore extends ChangeNotifier {
       );
     }
     return order.map((id) => map[id]!).toList();
+  }
+
+  String? _preferCoverUrl(
+    String? existing,
+    String? incoming, {
+    required DateTime existingUpdatedAt,
+    required DateTime incomingUpdatedAt,
+    bool allowTimestampReplacement = false,
+  }) {
+    final existingTrim = existing?.trim() ?? '';
+    final incomingTrim = incoming?.trim() ?? '';
+    if (incomingTrim.isEmpty) return existingTrim.isEmpty ? null : existingTrim;
+    if (existingTrim.isEmpty) return incomingTrim;
+    bool isSteamHeader(String url) {
+      final lower = url.toLowerCase();
+      return lower.contains('steamstatic.com') &&
+          (lower.contains('/header.jpg') || lower.contains('/header_2x.jpg'));
+    }
+    if (incomingTrim.startsWith('data:image/') &&
+        !existingTrim.startsWith('data:image/')) {
+      return incomingTrim;
+    }
+    if (isSteamHeader(existingTrim) && !isSteamHeader(incomingTrim)) {
+      return incomingTrim;
+    }
+    if (allowTimestampReplacement &&
+        incomingUpdatedAt.isAfter(existingUpdatedAt)) {
+      return incomingTrim;
+    }
+    return existingTrim;
   }
 
   DateTime? _latestDate(DateTime? a, DateTime? b) {
@@ -1212,21 +1333,94 @@ class AppStore extends ChangeNotifier {
     bool merge = true,
   }) async {
     final decoded = snapshotCodec.decode(raw);
+    if (!merge) {
+      if (decoded.games.isEmpty) {
+        throw SnapshotFormatException(
+          'The snapshot contains no games to restore.',
+        );
+      }
+      if (decoded.warnings.isNotEmpty) {
+        throw SnapshotFormatException(
+          'The snapshot contains ${decoded.warnings.length} invalid entr${decoded.warnings.length == 1 ? 'y' : 'ies'}. Use merge instead or fix the snapshot before replacing local data.',
+        );
+      }
+    }
     var gamesAdded = 0;
     var gamesUpdated = 0;
     var accountsAdded = 0;
     var accountsUpdated = 0;
 
+    // Merge accounts first so we can remap incoming sourceAccountId links when
+    // an incoming account matches an existing local account by (provider, identifier).
+    // Snapshot-embedded credentials are never accepted so restores cannot drop
+    // locally stored API keys.
+    final accountIdRemap = <String, String>{};
+    for (final incoming in decoded.accounts) {
+      final index = _accounts.indexWhere((account) {
+        if (account.id == incoming.id) return true;
+        return account.provider == incoming.provider &&
+            incoming.identifier.isNotEmpty &&
+            account.identifier == incoming.identifier;
+      });
+      if (index < 0) {
+        _setAccounts([..._accounts, incoming.copyWith(credential: '')]);
+        accountsAdded++;
+      } else {
+        final existing = _accounts[index];
+        if (incoming.id != existing.id) {
+          accountIdRemap[incoming.id] = existing.id;
+        }
+        final next = [..._accounts];
+        next[index] = existing.copyWith(
+          label: existing.label.isNotEmpty ? existing.label : incoming.label,
+          handle: incoming.handle.isNotEmpty
+              ? incoming.handle
+              : existing.handle,
+          externalId: existing.externalId.isNotEmpty
+              ? existing.externalId
+              : incoming.externalId,
+          credential: existing.credential,
+          profileUrl: existing.profileUrl.isNotEmpty
+              ? existing.profileUrl
+              : incoming.profileUrl,
+          note: existing.note.isNotEmpty ? existing.note : incoming.note,
+          lastSyncedAt: _latestDate(
+            existing.lastSyncedAt,
+            incoming.lastSyncedAt,
+          ),
+          lastSyncMessage: incoming.lastSyncMessage.isNotEmpty
+              ? incoming.lastSyncMessage
+              : existing.lastSyncMessage,
+        );
+        _setAccounts(next);
+        accountsUpdated++;
+      }
+    }
+
+    Game remapGameAccount(Game game) {
+      final sourceId = game.sourceAccountId;
+      if (sourceId == null) return game;
+      final mapped = accountIdRemap[sourceId];
+      if (mapped == null || mapped == sourceId) return game;
+      return game.copyWith(sourceAccountId: mapped);
+    }
+
+    final remappedGames = decoded.games.map(remapGameAccount).toList();
     if (!merge) {
-      _setGames([...decoded.games]);
-      gamesAdded = decoded.games.length;
-      _accounts = decoded.accounts
-          .map((account) => account.copyWith(credential: account.credential))
-          .toList();
-      accountsAdded = decoded.accounts.length;
+      _setGames(remappedGames);
+      gamesAdded = remappedGames.length;
     } else {
       final workingGames = [..._games];
-      for (final incoming in decoded.games) {
+      if (decoded.blacklistedGameIds.isNotEmpty) {
+        final blacklisted = decoded.blacklistedGameIds
+            .map((id) => id.trim().toLowerCase())
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        workingGames.removeWhere(
+          (game) => blacklisted.contains(game.id.trim().toLowerCase()),
+        );
+      }
+      for (final incoming in remappedGames) {
         final index = _findGameIndexIn(workingGames, incoming);
         if (index < 0) {
           workingGames.add(incoming);
@@ -1237,51 +1431,12 @@ class AppStore extends ChangeNotifier {
             incoming,
             preserveExistingTitle: false,
             preferExistingPlatform: false,
+            allowCoverReplacement: true,
           );
           gamesUpdated++;
         }
       }
       _setGames(workingGames);
-      for (final incoming in decoded.accounts) {
-        final index = _accounts.indexWhere((account) {
-          if (account.id == incoming.id) return true;
-          return account.provider == incoming.provider &&
-              incoming.identifier.isNotEmpty &&
-              account.identifier == incoming.identifier;
-        });
-        if (index < 0) {
-          _accounts = [..._accounts, incoming];
-          accountsAdded++;
-        } else {
-          final existing = _accounts[index];
-          final next = [..._accounts];
-          next[index] = existing.copyWith(
-            label: existing.label.isNotEmpty ? existing.label : incoming.label,
-            handle: incoming.handle.isNotEmpty
-                ? incoming.handle
-                : existing.handle,
-            externalId: existing.externalId.isNotEmpty
-                ? existing.externalId
-                : incoming.externalId,
-            credential: existing.credential.isNotEmpty
-                ? existing.credential
-                : incoming.credential,
-            profileUrl: existing.profileUrl.isNotEmpty
-                ? existing.profileUrl
-                : incoming.profileUrl,
-            note: existing.note.isNotEmpty ? existing.note : incoming.note,
-            lastSyncedAt: _latestDate(
-              existing.lastSyncedAt,
-              incoming.lastSyncedAt,
-            ),
-            lastSyncMessage: incoming.lastSyncMessage.isNotEmpty
-                ? incoming.lastSyncMessage
-                : existing.lastSyncMessage,
-          );
-          _accounts = next;
-          accountsUpdated++;
-        }
-      }
     }
     notifyListeners();
     await _saveGames();
@@ -1412,6 +1567,52 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Manual pull-to-refresh that surfaces errors instead of swallowing them.
+  Future<String> refreshFromDrive() async {
+    if (!driveConnected) {
+      throw DriveSyncException('Connect Google Drive before refreshing.');
+    }
+    if (!isDriveConfigured) {
+      throw DriveNotConfiguredException(
+        'Google Drive sign-in is not configured in this build yet.',
+      );
+    }
+    final remote = await drive.downloadSnapshot(
+      clientId: _settings.driveClientId,
+      serverClientId: _settings.driveServerClientId,
+      interactive: true,
+    );
+    _lastSilentPullAt = DateTime.now();
+    if (remote == null) {
+      const message = 'No Novium snapshot found in Google Drive yet.';
+      _settings = _settings.copyWith(lastDriveSyncMessage: message);
+      notifyListeners();
+      await _saveSettings();
+      return message;
+    }
+    final fingerprint = _remoteSnapshotFingerprint(remote);
+    if (fingerprint == _lastAppliedRemoteFingerprint) {
+      const message = 'Library is already up to date with Google Drive';
+      _settings = _settings.copyWith(lastDriveSyncMessage: message);
+      notifyListeners();
+      await _saveSettings();
+      return message;
+    }
+    final before = _libraryFingerprint();
+    final summary = await importSnapshotJson(remote.json, merge: true);
+    _lastAppliedRemoteFingerprint = fingerprint;
+    final changed = before != _libraryFingerprint();
+    final message = _describeDriveRestore(summary, changed: changed);
+    _settings = _settings.copyWith(
+      lastDriveSyncAt: (remote.modifiedTime ?? DateTime.now()).toUtc(),
+      lastDriveSyncMessage: message,
+      lastDriveRemoteFingerprint: fingerprint,
+    );
+    notifyListeners();
+    await _saveSettings();
+    return message;
+  }
+
   String _remoteSnapshotFingerprint(DriveRemoteSnapshot remote) {
     final modified = remote.modifiedTime?.toUtc().millisecondsSinceEpoch ?? 0;
     return '${remote.fileId}|$modified|${remote.json.length}|${remote.json.hashCode}';
@@ -1477,21 +1678,20 @@ class AppStore extends ChangeNotifier {
       throw DriveSyncException('Connect Google Drive before backing up.');
     }
     var mergedRemote = false;
-    try {
-      final meta = await drive.fetchRemoteMetadata(
-        clientId: _settings.driveClientId,
-        serverClientId: _settings.driveServerClientId,
-        interactive: true,
-      );
-      final remoteModified = meta?.modifiedTime?.toUtc();
-      final lastSync = _settings.lastDriveSyncAt?.toUtc();
-      final remoteMayBeNewer =
-          meta != null &&
-          ((remoteModified != null &&
-                  (lastSync == null || remoteModified.isAfter(lastSync))) ||
-              (remoteModified == null &&
-                  _lastAppliedRemoteFingerprint == null));
-      if (remoteMayBeNewer) {
+    final meta = await drive.fetchRemoteMetadata(
+      clientId: _settings.driveClientId,
+      serverClientId: _settings.driveServerClientId,
+      interactive: true,
+    );
+    if (meta != null) {
+      final storedFp = _lastAppliedRemoteFingerprint;
+      final metaPrefix =
+          '${meta.fileId}|${meta.modifiedTime?.toUtc().millisecondsSinceEpoch ?? 0}|';
+      final alreadyApplied =
+          storedFp != null && storedFp.startsWith(metaPrefix);
+      if (!alreadyApplied) {
+        // Any failure while downloading or merging the remote snapshot aborts
+        // the push so we never overwrite newer remote data with local state.
         final remote = await drive.downloadSnapshot(
           clientId: _settings.driveClientId,
           serverClientId: _settings.driveServerClientId,
@@ -1504,14 +1704,23 @@ class AppStore extends ChangeNotifier {
             await importSnapshotJson(remote.json, merge: true);
             _lastAppliedRemoteFingerprint = remoteFp;
             mergedRemote = before != _libraryFingerprint();
+          } else {
+            _lastAppliedRemoteFingerprint = remoteFp;
           }
         }
       }
-    } catch (error) {
-      if (error is DriveSyncException &&
-          (error.statusCode == 401 || error.statusCode == 403)) {
-        rethrow;
-      }
+    }
+    // Re-check metadata right before overwriting to catch concurrent uploads
+    // from another device between our merge and our write.
+    final verifyMeta = await drive.fetchRemoteMetadata(
+      clientId: _settings.driveClientId,
+      serverClientId: _settings.driveServerClientId,
+      interactive: false,
+    );
+    if (!_sameDriveMetadata(meta, verifyMeta)) {
+      throw DriveSyncException(
+        'Google Drive changed while syncing. Tap backup again to merge the latest snapshot.',
+      );
     }
     final json = exportSnapshotJson();
     final upload = await drive.uploadSnapshot(
@@ -1540,6 +1749,15 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
     await _saveSettings();
     return '$syncMsg.';
+  }
+
+  bool _sameDriveMetadata(DriveFileMetadata? a, DriveFileMetadata? b) {
+    if (a == null || b == null) return a == b;
+    if (a.fileId != b.fileId) return false;
+    if (a.size != b.size) return false;
+    final aMillis = a.modifiedTime?.toUtc().millisecondsSinceEpoch;
+    final bMillis = b.modifiedTime?.toUtc().millisecondsSinceEpoch;
+    return aMillis == bMillis;
   }
 
   Future<ImportSummary> pullFromDrive({bool merge = true}) async {
@@ -1593,11 +1811,17 @@ class AppStore extends ChangeNotifier {
 
   Future<void> clearLibrary() async {
     _setGames([]);
-    _accounts = [];
+    _setAccounts([]);
     _syncAllMessage = '';
+    _lastAppliedRemoteFingerprint = null;
+    _lastSilentPullAt = null;
+    if (_settings.lastDriveRemoteFingerprint.isNotEmpty) {
+      _settings = _settings.copyWith(lastDriveRemoteFingerprint: '');
+    }
     notifyListeners();
     await _saveGames();
     await _saveAccounts();
+    await _saveSettings();
   }
 
   List<Game> _buildDemoGames(DateTime now) {

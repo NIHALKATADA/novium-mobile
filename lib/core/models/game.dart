@@ -146,9 +146,30 @@ class Achievement {
   }
 
   factory Achievement.fromJson(Map<String, dynamic> json) {
+    String firstNonEmpty(List<String> keys) {
+      for (final key in keys) {
+        final value = json[key];
+        if (value == null) continue;
+        final text = value.toString().trim();
+        if (text.isNotEmpty) return text;
+      }
+      return '';
+    }
+
+    final name = firstNonEmpty(['name', 'title', 'Title', 'displayName']);
+    var id = firstNonEmpty(['id', 'ID', 'apiName', 'name']);
+    if (id.isEmpty && name.isNotEmpty) {
+      id = 'ach_${normalizeTitleKey(name).replaceAll(' ', '_')}';
+    }
+    final rawIcon = pickString(json, [
+      'iconUrl',
+      'icon',
+      'icongray',
+      'badgeUrl',
+    ]);
     return Achievement(
-      id: pickString(json, ['id', 'ID', 'name', 'apiName']),
-      name: pickString(json, ['name', 'title', 'Title', 'displayName']),
+      id: id,
+      name: name,
       description: pickString(json, ['description', 'Description', 'desc']),
       unlocked: pickBool(json, [
         'unlocked',
@@ -173,10 +194,7 @@ class Achievement {
         'percent',
         'Percent',
       ]),
-      iconUrl:
-          pickString(json, ['iconUrl', 'icon', 'icongray', 'badgeUrl']).isEmpty
-          ? null
-          : pickString(json, ['iconUrl', 'icon', 'icongray', 'badgeUrl']),
+      iconUrl: safeCoverImageRef(rawIcon),
       points: pickValue(json, ['points', 'Points']) == null
           ? null
           : pickInt(json, ['points', 'Points']),
@@ -345,18 +363,32 @@ class Game {
     };
   }
 
+  static const int maxAchievementsPerGame = 2000;
+  static const int maxTagsPerGame = 100;
+
   factory Game.fromJson(Map<String, dynamic> json) {
     final now = DateTime.now().toUtc();
     final rawAchievements = pickValue(json, ['achievements', 'Achievements']);
     final achievements = <Achievement>[];
+    final seenAchievementIds = <String>{};
+    void addAchievement(Achievement parsed) {
+      if (parsed.id.isEmpty && parsed.name.isEmpty) return;
+      final key = parsed.id.isNotEmpty
+          ? parsed.id
+          : normalizeTitleKey(parsed.name);
+      if (key.isEmpty || !seenAchievementIds.add(key)) return;
+      if (achievements.length >= maxAchievementsPerGame) {
+        throw const FormatException(
+          'Game exceeds the maximum supported achievement limit ($maxAchievementsPerGame).',
+        );
+      }
+      achievements.add(parsed);
+    }
+
     if (rawAchievements is List) {
       for (final entry in rawAchievements) {
         if (entry is Map) {
-          final map = Map<String, dynamic>.from(entry);
-          final parsed = Achievement.fromJson(map);
-          if (parsed.id.isNotEmpty || parsed.name.isNotEmpty) {
-            achievements.add(parsed);
-          }
+          addAchievement(Achievement.fromJson(Map<String, dynamic>.from(entry)));
         }
       }
     } else if (rawAchievements is Map) {
@@ -364,33 +396,63 @@ class Game {
       rawAchievements.forEach((key, value) {
         if (value is Map) {
           final map = Map<String, dynamic>.from(value);
-          map.putIfAbsent('id', () => key.toString());
-          final parsed = Achievement.fromJson(map);
-          if (parsed.id.isNotEmpty || parsed.name.isNotEmpty) {
-            achievements.add(parsed);
+          if (pickString(map, ['id', 'ID']).trim().isEmpty) {
+            map['id'] = key.toString();
           }
+          addAchievement(Achievement.fromJson(map));
         }
       });
     }
 
     final rawTags = pickValue(json, ['tags', 'Tags']);
-    final tags = rawTags is List
-        ? rawTags
-              .map((tag) => tag.toString())
-              .where((tag) => tag.isNotEmpty)
-              .toList()
-        : <String>[];
+    final tags = <String>[];
+    if (rawTags is List) {
+      final seenTags = <String>{};
+      for (final tag in rawTags) {
+        final text = tag.toString().trim();
+        if (text.isEmpty || text.length > 64) continue;
+        if (!seenTags.add(text.toLowerCase())) continue;
+        tags.add(text);
+        if (tags.length >= maxTagsPerGame) break;
+      }
+    }
 
     final unlockedCount = achievements.where((a) => a.unlocked).length;
+    final rawTitle = pickString(json, [
+      'title',
+      'displayName',
+      'name',
+      'Title',
+    ]).trim();
+    final rawCover = pickString(json, [
+      'coverUrl',
+      'cover_url',
+      'imageBoxArt',
+      'custom_cover_path',
+    ]);
+    final rawSourceGameId = pickString(json, [
+      'sourceGameId',
+      'source_game_id',
+      'appid',
+      'GameID',
+      'gameId',
+    ]).trim();
+    final rawSourceAccountId = pickValue(json, [
+      'sourceAccountId',
+      'source_account_id',
+    ])?.toString().trim();
+    final playtime = pickInt(json, [
+      'playtimeMinutes',
+      'playtime_minutes',
+      'playtime_forever',
+      'userTotalPlaytime',
+      'UserTotalPlaytime',
+    ]);
+    final rating = pickDouble(json, ['rating', 'Rating']);
 
     return Game(
-      id: pickString(json, ['id', 'ID'], 'g_${now.microsecondsSinceEpoch}'),
-      title: pickString(json, [
-        'title',
-        'displayName',
-        'name',
-        'Title',
-      ], 'Untitled game'),
+      id: pickId(json, ['id', 'ID'], 'g_${now.microsecondsSinceEpoch}'),
+      title: rawTitle.isEmpty ? 'Untitled game' : rawTitle,
       platform: GamePlatform.fromId(
         pickString(json, ['platform', 'Platform', 'consoleName']),
       ),
@@ -400,28 +462,9 @@ class Game {
         'console',
       ]),
       status: GameStatus.fromId(pickString(json, ['status', 'Status'])),
-      coverUrl:
-          pickString(json, [
-            'coverUrl',
-            'cover_url',
-            'imageBoxArt',
-            'custom_cover_path',
-          ]).isEmpty
-          ? null
-          : pickString(json, [
-              'coverUrl',
-              'cover_url',
-              'imageBoxArt',
-              'custom_cover_path',
-            ]),
-      playtimeMinutes: pickInt(json, [
-        'playtimeMinutes',
-        'playtime_minutes',
-        'playtime_forever',
-        'userTotalPlaytime',
-        'UserTotalPlaytime',
-      ]),
-      rating: pickDouble(json, ['rating', 'Rating']),
+      coverUrl: safeCoverImageRef(rawCover),
+      playtimeMinutes: playtime < 0 ? 0 : playtime,
+      rating: rating?.clamp(0.0, 5.0),
       notes: pickString(json, ['notes', 'Notes', 'note']),
       tags: tags,
       addedAt:
@@ -437,26 +480,10 @@ class Game {
           'mostRecentAwardedDate',
         ]),
       ),
-      sourceAccountId: pickValue(json, [
-        'sourceAccountId',
-        'source_account_id',
-      ])?.toString(),
-      sourceGameId:
-          pickString(json, [
-            'sourceGameId',
-            'source_game_id',
-            'appid',
-            'GameID',
-            'gameId',
-          ]).isEmpty
+      sourceAccountId: rawSourceAccountId == null || rawSourceAccountId.isEmpty
           ? null
-          : pickString(json, [
-              'sourceGameId',
-              'source_game_id',
-              'appid',
-              'GameID',
-              'gameId',
-            ]),
+          : rawSourceAccountId,
+      sourceGameId: rawSourceGameId.isEmpty ? null : rawSourceGameId,
       developer: pickString(json, ['developer', 'Developer', 'publisher']),
       achievements: achievements,
       summaryTotal: achievements.isNotEmpty
@@ -467,7 +494,7 @@ class Game {
               'totalAchievements',
               'MaxPossible',
               'maxPossible',
-            ]),
+            ]).clamp(0, 1000000),
       summaryUnlocked: achievements.isNotEmpty
           ? unlockedCount
           : pickInt(json, [
@@ -476,7 +503,7 @@ class Game {
               'unlockedAchievements',
               'NumAwarded',
               'numAwarded',
-            ]),
+            ]).clamp(0, 1000000),
     );
   }
 

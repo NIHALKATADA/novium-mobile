@@ -24,69 +24,54 @@ class EmptyState extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: EdgeInsets.symmetric(
-        horizontal: 24,
-        vertical: compact ? 26 : 34,
+        horizontal: 20,
+        vertical: compact ? 22 : 28,
       ),
       decoration: BoxDecoration(
-        color: palette.surface.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(26),
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: palette.border),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            palette.surface,
-            Color.lerp(palette.surface, palette.bg, 0.45)!,
-          ],
-        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: compact ? 54 : 68,
-            height: compact ? 54 : 68,
+            width: compact ? 44 : 52,
+            height: compact ? 44 : 52,
             decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  palette.accent.withValues(alpha: 0.22),
-                  palette.accent2.withValues(alpha: 0.1),
-                ],
-              ),
-              border: Border.all(color: palette.accent.withValues(alpha: 0.26)),
+              color: palette.surfaceHigh,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: palette.borderStrong),
             ),
-            child: Icon(icon, size: compact ? 25 : 31, color: palette.accent),
+            child: Icon(icon, size: compact ? 22 : 24, color: palette.accent),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Text(
             title,
             textAlign: TextAlign.center,
             style: context.texts.titleLarge?.copyWith(
-              fontSize: compact ? 16 : 18,
+              fontSize: compact ? 15 : 17,
             ),
           ),
           const SizedBox(height: 6),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 380),
+            constraints: const BoxConstraints(maxWidth: 360),
             child: Text(
               message,
               textAlign: TextAlign.center,
               style: context.texts.bodySmall?.copyWith(
-                fontSize: 13,
+                fontSize: 12.5,
                 height: 1.45,
                 color: palette.textSecondary,
               ),
             ),
           ),
           if (actions.isNotEmpty) ...[
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             Wrap(
               alignment: WrapAlignment.center,
-              spacing: 10,
-              runSpacing: 10,
+              spacing: 8,
+              runSpacing: 8,
               children: actions,
             ),
           ],

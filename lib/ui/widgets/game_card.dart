@@ -13,14 +13,31 @@ String formatPlaytime(int minutes) {
   if (minutes < 60) return '${minutes}m';
   final hours = minutes / 60.0;
   if (hours >= 100) return '${hours.round()}h';
-  return '${hours.toStringAsFixed(hours >= 10 ? 0 : 1)}h';
+  if (hours >= 10) return '${hours.toStringAsFixed(0)}h';
+  final whole = minutes ~/ 60;
+  final rem = minutes % 60;
+  return rem == 0 ? '${whole}h' : '${whole}h ${rem}m';
+}
+
+String formatGameMeta(Game game) {
+  final parts = <String>[];
+  if (game.hasAchievements) {
+    parts.add('${game.unlockedAchievements}/${game.totalAchievements}');
+  }
+  if (game.playtimeMinutes > 0) {
+    parts.add(formatPlaytime(game.playtimeMinutes));
+  }
+  if (parts.isEmpty) {
+    return game.status.label;
+  }
+  return parts.join(' · ');
 }
 
 class GameProgressBar extends StatelessWidget {
   const GameProgressBar({
     super.key,
     required this.value,
-    this.height = 5,
+    this.height = 3.5,
     this.colors,
   });
 
@@ -32,37 +49,152 @@ class GameProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final clamped = value.clamp(0.0, 1.0);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(999),
-      child: SizedBox(
-        height: height,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            ColoredBox(color: Colors.white.withValues(alpha: 0.07)),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: clamped),
-                duration: const Duration(milliseconds: 650),
-                curve: Curves.easeOutCubic,
-                builder: (context, value, _) {
-                  return FractionallySizedBox(
-                    widthFactor: value,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: colors ?? [palette.accent, palette.accent2],
-                        ),
-                        borderRadius: BorderRadius.circular(999),
+    final fillColor = colors?.first ?? palette.accent;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final fill = FractionallySizedBox(
+      widthFactor: clamped,
+      heightFactor: 1.0,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: fillColor,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+    return Semantics(
+      label: '${(clamped * 100).round()} percent complete',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(999),
+        child: SizedBox(
+          height: height,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: Colors.white.withValues(alpha: 0.08)),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: reduceMotion
+                    ? fill
+                    : TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: clamped),
+                        duration: const Duration(milliseconds: 220),
+                        curve: const Cubic(0.22, 1, 0.36, 1),
+                        builder: (context, animatedValue, _) {
+                          return FractionallySizedBox(
+                            widthFactor: animatedValue,
+                            heightFactor: 1.0,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: fillColor,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const SizedBox.expand(),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PosterFrame extends StatelessWidget {
+  const _PosterFrame({
+    required this.game,
+    required this.borderRadius,
+    this.heroTag,
+  });
+
+  final Game game;
+  final double borderRadius;
+  final String? heroTag;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    Widget cover = GameCover(
+      game: game,
+      borderRadius: borderRadius,
+      variant: GameCoverVariant.poster,
+    );
+    if (heroTag != null) {
+      cover = Hero(tag: heroTag!, child: cover);
+    }
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(color: palette.border),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          cover,
+          if (game.hasAchievements && game.completionPercent > 0)
+            Positioned(
+              left: 7,
+              top: 7,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: game.isPerfect
+                        ? palette.success.withValues(alpha: 0.45)
+                        : Colors.white.withValues(alpha: 0.14),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (game.isPerfect) ...[
+                      Icon(
+                        Icons.check_rounded,
+                        size: 10.5,
+                        color: palette.success,
+                      ),
+                      const SizedBox(width: 3),
+                    ],
+                    Text(
+                      game.isPerfect
+                          ? '100%'
+                          : '${game.completionPercent}%',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: game.isPerfect ? palette.success : Colors.white,
                       ),
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
             ),
-          ],
-        ),
+          Positioned(
+            right: 7,
+            top: 7,
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.68),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              child: Icon(
+                game.platform.icon,
+                size: 12,
+                color: Colors.white.withValues(alpha: 0.88),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -83,95 +215,45 @@ class GameGridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    Widget cover = GameCover(game: game);
-    if (heroTag != null) {
-      cover = Hero(tag: heroTag!, child: cover);
-    }
     return PressableScale(
       onTap: onTap,
-      scale: 0.968,
+      scale: 0.972,
       semanticsLabel:
           '${game.title}, ${game.completionPercent} percent complete',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                cover,
-                Positioned(
-                  left: 8,
-                  top: 8,
-                  child: PlatformBadge(
-                    platform: game.platform,
-                    compact: true,
-                    darkBackground: true,
-                  ),
-                ),
-                if (game.status == GameStatus.playing)
-                  Positioned(
-                    right: 8,
-                    top: 8,
-                    child: Container(
-                      width: 22,
-                      height: 22,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: palette.success.withValues(alpha: 0.5),
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.play_arrow_rounded,
-                        size: 14,
-                        color: palette.success,
-                      ),
-                    ),
-                  ),
-              ],
+            child: _PosterFrame(
+              game: game,
+              borderRadius: 11,
+              heroTag: heroTag,
             ),
           ),
-          const SizedBox(height: 9),
-          SizedBox(
-            height: 35,
-            child: Text(
-              game.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: context.texts.titleSmall?.copyWith(
-                fontSize: 13.5,
-                height: 1.25,
-                fontWeight: FontWeight.w700,
-              ),
+          const SizedBox(height: 8),
+          Text(
+            game.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: context.texts.titleSmall?.copyWith(
+              fontSize: 12.5,
+              height: 1.28,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  formatPlaytime(game.playtimeMinutes),
+                  formatGameMeta(game),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.texts.bodySmall?.copyWith(
                     fontSize: 11,
                     color: palette.textMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
-                ),
-              ),
-              Text(
-                game.hasAchievements
-                    ? '${game.completionPercent}%'
-                    : game.status.label,
-                style: context.texts.labelSmall?.copyWith(
-                  fontSize: 10.5,
-                  letterSpacing: 0.1,
-                  color: game.hasAchievements
-                      ? palette.accent
-                      : palette.textMuted,
-                  fontWeight: FontWeight.w800,
                 ),
               ),
             ],
@@ -179,9 +261,8 @@ class GameGridCard extends StatelessWidget {
           const SizedBox(height: 6),
           GameProgressBar(
             value: game.completionRatio,
-            colors: game.status == GameStatus.completed
-                ? [palette.success, palette.accent2]
-                : null,
+            height: 3,
+            colors: game.isPerfect ? [palette.success] : null,
           ),
         ],
       ),
@@ -194,7 +275,7 @@ class GameShelfCard extends StatelessWidget {
     super.key,
     required this.game,
     required this.onTap,
-    this.width = 148,
+    this.width = 134,
   });
 
   final Game game;
@@ -206,7 +287,7 @@ class GameShelfCard extends StatelessWidget {
     final palette = context.palette;
     return PressableScale(
       onTap: onTap,
-      scale: 0.97,
+      scale: 0.972,
       semanticsLabel: game.title,
       child: SizedBox(
         width: width,
@@ -214,65 +295,36 @@ class GameShelfCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AspectRatio(
-              aspectRatio: 3 / 4,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  GameCover(game: game, borderRadius: 18),
-                  Positioned(
-                    left: 8,
-                    top: 8,
-                    child: PlatformBadge(
-                      platform: game.platform,
-                      compact: true,
-                      darkBackground: true,
-                    ),
-                  ),
-                  if (game.isPerfect)
-                    Positioned(
-                      right: 8,
-                      top: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.5),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.verified_rounded,
-                          size: 15,
-                          color: palette.warning,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+              aspectRatio: 2 / 3,
+              child: _PosterFrame(game: game, borderRadius: 11),
             ),
-            const SizedBox(height: 9),
+            const SizedBox(height: 8),
             Text(
               game.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: context.texts.titleSmall?.copyWith(fontSize: 13),
+              style: context.texts.titleSmall?.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            const SizedBox(height: 3),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${game.completionPercent}% · ${formatPlaytime(game.playtimeMinutes)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.texts.bodySmall?.copyWith(
-                      fontSize: 11,
-                      color: palette.textMuted,
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(height: 2),
+            Text(
+              formatGameMeta(game),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.texts.bodySmall?.copyWith(
+                fontSize: 11,
+                color: palette.textMuted,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
             const SizedBox(height: 6),
-            GameProgressBar(value: game.completionRatio, height: 4),
+            GameProgressBar(
+              value: game.completionRatio,
+              height: 3,
+              colors: game.isPerfect ? [palette.success] : null,
+            ),
           ],
         ),
       ),
@@ -292,19 +344,23 @@ class GameListTile extends StatelessWidget {
     return NoviumCard(
       onTap: onTap,
       padding: const EdgeInsets.all(10),
-      borderRadius: 20,
+      borderRadius: 12,
       child: Row(
         children: [
-          SizedBox(
-            width: 56,
-            height: 74,
+          Container(
+            width: 48,
+            height: 72,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: palette.border),
+            ),
             child: GameCover(
               game: game,
-              borderRadius: 12,
-              showPlatformGlow: false,
+              borderRadius: 7,
+              variant: GameCoverVariant.poster,
             ),
           ),
-          const SizedBox(width: 13),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -316,7 +372,9 @@ class GameListTile extends StatelessWidget {
                         game.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: context.texts.titleMedium,
+                        style: context.texts.titleMedium?.copyWith(
+                          fontSize: 14,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -327,46 +385,58 @@ class GameListTile extends StatelessWidget {
                           color: game.isPerfect
                               ? palette.success
                               : palette.accent,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                   ],
                 ),
                 const SizedBox(height: 5),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Icon(
-                      game.platform.icon,
-                      size: 12,
-                      color: game.platform.color,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      game.platform.shortLabel,
-                      style: context.texts.bodySmall?.copyWith(fontSize: 11.5),
-                    ),
-                    const SizedBox(width: 8),
-                    StatusPill(status: game.status, compact: true),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        formatPlaytime(game.playtimeMinutes),
-                        overflow: TextOverflow.ellipsis,
-                        style: context.texts.bodySmall?.copyWith(
-                          fontSize: 11.5,
-                          color: palette.textMuted,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          game.platform.icon,
+                          size: 12,
+                          color: game.platform.color,
                         ),
+                        const SizedBox(width: 4),
+                        Text(
+                          game.platform.shortLabel,
+                          style: context.texts.bodySmall?.copyWith(
+                            fontSize: 11,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    StatusPill(status: game.status, compact: true),
+                    Text(
+                      formatGameMeta(game),
+                      style: context.texts.bodySmall?.copyWith(
+                        fontSize: 11,
+                        color: palette.textMuted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 9),
-                GameProgressBar(value: game.completionRatio, height: 4),
+                const SizedBox(height: 8),
+                GameProgressBar(
+                  value: game.completionRatio,
+                  height: 3,
+                  colors: game.isPerfect ? [palette.success] : null,
+                ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          Icon(Icons.chevron_right_rounded, color: palette.textMuted, size: 20),
+          const SizedBox(width: 6),
+          Icon(Icons.chevron_right_rounded, color: palette.textMuted, size: 18),
         ],
       ),
     );

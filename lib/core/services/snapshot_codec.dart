@@ -16,11 +16,13 @@ class SnapshotImportData {
   const SnapshotImportData({
     required this.games,
     required this.accounts,
+    this.blacklistedGameIds = const [],
     this.warnings = const [],
   });
 
   final List<Game> games;
   final List<Account> accounts;
+  final List<String> blacklistedGameIds;
   final List<String> warnings;
 }
 
@@ -37,10 +39,14 @@ class SnapshotImportData {
 class SnapshotCodec {
   static const String schema = 'novium.sync.v1';
   static const String appName = 'Novium';
+  static const int maxSnapshotBytes = 16 * 1024 * 1024;
+  static const int maxGames = 10000;
+  static const int maxAccounts = 200;
 
   String encode({
     required List<Game> games,
     required List<Account> accounts,
+    List<String> blacklistedGameIds = const [],
     DateTime? exportedAt,
   }) {
     final timestamp = (exportedAt ?? DateTime.now()).toUtc();
@@ -55,6 +61,8 @@ class SnapshotCodec {
       'accounts': accounts
           .map((account) => account.toJson(includeSecrets: false))
           .toList(),
+      if (blacklistedGameIds.isNotEmpty)
+        'blacklistedGameIds': blacklistedGameIds,
       'desktop': _buildDesktopBlock(sortedGames),
     };
     return const JsonEncoder.withIndent('  ').convert(snapshot);
@@ -120,6 +128,11 @@ class SnapshotCodec {
   }
 
   SnapshotImportData decode(String raw) {
+    if (utf8.encode(raw).length > maxSnapshotBytes) {
+      throw SnapshotFormatException(
+        'This snapshot is too large (limit ${maxSnapshotBytes ~/ (1024 * 1024)} MB).',
+      );
+    }
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
       throw SnapshotFormatException('The snapshot is empty.');
@@ -134,6 +147,11 @@ class SnapshotCodec {
     }
 
     if (decoded is List) {
+      if (decoded.length > maxGames) {
+        throw SnapshotFormatException(
+          'This snapshot contains too many entries (limit $maxGames).',
+        );
+      }
       return _decodeDesktopBundle({'configs': decoded});
     }
     if (decoded is! Map) {
@@ -144,12 +162,36 @@ class SnapshotCodec {
     final root = Map<String, dynamic>.from(decoded);
 
     if (root['games'] is List) {
-      final games = _parseGamesList(root['games'] as List);
+      _validateSyncEnvelope(root);
+      final rawGames = root['games'] as List;
+      if (rawGames.length > maxGames) {
+        throw SnapshotFormatException(
+          'This snapshot contains too many games (limit $maxGames).',
+        );
+      }
+      final games = _parseGamesList(rawGames);
+      if (rawGames.isNotEmpty && games.items.isEmpty) {
+        throw SnapshotFormatException(
+          'No valid games could be read from this snapshot.',
+        );
+      }
       final accounts = _parseAccounts(root['accounts']);
+      final rawBlacklisted = root['blacklistedGameIds'];
+      final blacklistedGameIds = <String>[];
+      final seenBlacklisted = <String>{};
+      if (rawBlacklisted is List) {
+        for (final item in rawBlacklisted) {
+          final id = item.toString().trim();
+          if (id.isEmpty || !seenBlacklisted.add(id)) continue;
+          blacklistedGameIds.add(id);
+          if (blacklistedGameIds.length >= maxGames) break;
+        }
+      }
       return SnapshotImportData(
         games: games.items,
-        accounts: accounts,
-        warnings: games.warnings,
+        accounts: accounts.items,
+        blacklistedGameIds: blacklistedGameIds,
+        warnings: [...games.warnings, ...accounts.warnings],
       );
     }
 
@@ -166,9 +208,45 @@ class SnapshotCodec {
     );
   }
 
+  void _validateSyncEnvelope(Map<String, dynamic> root) {
+    final app = root['app'];
+    if (app != null && app.toString().trim() != appName) {
+      throw SnapshotFormatException(
+        'Unsupported snapshot app "${app.toString()}". Expected $appName.',
+      );
+    }
+    final rawSchema = root['schema'];
+    if (rawSchema != null && rawSchema.toString().trim() != schema) {
+      throw SnapshotFormatException(
+        'Unsupported snapshot schema "${rawSchema.toString()}". Expected $schema.',
+      );
+    }
+    final rawVersion = root['version'];
+    if (rawVersion != null) {
+      final int? version;
+      if (rawVersion is int) {
+        version = rawVersion;
+      } else if (rawVersion is num &&
+          rawVersion.isFinite &&
+          rawVersion == rawVersion.truncateToDouble()) {
+        version = rawVersion.toInt();
+      } else if (rawVersion is String) {
+        version = int.tryParse(rawVersion.trim());
+      } else {
+        version = null;
+      }
+      if (version == null || version < 1 || version > 1) {
+        throw SnapshotFormatException(
+          'This snapshot uses an unsupported version (${rawVersion.toString()}).',
+        );
+      }
+    }
+  }
+
   _ParsedGames _parseGamesList(List<dynamic> rawGames) {
     final games = <Game>[];
     final warnings = <String>[];
+    final seenIds = <String>{};
     for (var i = 0; i < rawGames.length; i++) {
       final entry = rawGames[i];
       if (entry is! Map) {
@@ -176,23 +254,66 @@ class SnapshotCodec {
         continue;
       }
       try {
-        games.add(Game.fromJson(Map<String, dynamic>.from(entry)));
+        final game = Game.fromJson(Map<String, dynamic>.from(entry));
+        final id = game.id.trim();
+        if (id.isEmpty) {
+          warnings.add('Skipped game #${i + 1}: missing id.');
+          continue;
+        }
+        if (!seenIds.add(id)) {
+          warnings.add('Skipped game #${i + 1}: duplicate id "$id".');
+          continue;
+        }
+        games.add(game);
       } catch (error) {
         warnings.add('Skipped game #${i + 1}: $error');
+      }
+      if (games.length >= maxGames) {
+        if (i < rawGames.length - 1) {
+          warnings.add('Skipped extra games beyond the limit of $maxGames.');
+        }
+        break;
       }
     }
     return _ParsedGames(games, warnings);
   }
 
-  List<Account> _parseAccounts(Object? rawAccounts) {
-    if (rawAccounts is! List) return const [];
+  _ParsedAccounts _parseAccounts(Object? rawAccounts) {
+    if (rawAccounts == null) return const _ParsedAccounts([], []);
+    if (rawAccounts is! List) {
+      return const _ParsedAccounts([], ['Ignored accounts: expected a list.']);
+    }
     final accounts = <Account>[];
-    for (final entry in rawAccounts) {
-      if (entry is Map) {
-        accounts.add(Account.fromJson(Map<String, dynamic>.from(entry)));
+    final warnings = <String>[];
+    final seenIds = <String>{};
+    for (var i = 0; i < rawAccounts.length; i++) {
+      final entry = rawAccounts[i];
+      if (entry is! Map) {
+        warnings.add('Skipped account #${i + 1}: not an object.');
+        continue;
+      }
+      try {
+        final account = Account.fromSnapshotJson(
+          Map<String, dynamic>.from(entry),
+        );
+        if (!seenIds.add(account.id)) {
+          warnings.add('Skipped duplicate account id "${account.id}".');
+          continue;
+        }
+        accounts.add(account);
+      } catch (error) {
+        warnings.add('Skipped account #${i + 1}: $error');
+      }
+      if (accounts.length >= maxAccounts) {
+        if (i < rawAccounts.length - 1) {
+          warnings.add(
+            'Skipped extra accounts beyond the limit of $maxAccounts.',
+          );
+        }
+        break;
       }
     }
-    return accounts;
+    return _ParsedAccounts(accounts, warnings);
   }
 
   SnapshotImportData _decodeDesktopBundle(Map<String, dynamic> root) {
@@ -204,15 +325,30 @@ class SnapshotCodec {
     var summaryEntries = <String, dynamic>{};
     if (summaryRoot != null && summaryRoot['entries'] is Map) {
       summaryEntries = Map<String, dynamic>.from(summaryRoot['entries'] as Map);
+      if (summaryEntries.length > maxGames) {
+        throw SnapshotFormatException(
+          'This snapshot contains too many entries (limit $maxGames).',
+        );
+      }
     }
 
     final rawConfigs = root['configs'] ?? root['configurations'] ?? const [];
     final configs = <Map<String, dynamic>>[];
     if (rawConfigs is List) {
+      if (rawConfigs.length > maxGames) {
+        throw SnapshotFormatException(
+          'This snapshot contains too many configs (limit $maxGames).',
+        );
+      }
       for (final entry in rawConfigs) {
         if (entry is Map) configs.add(Map<String, dynamic>.from(entry));
       }
     } else if (rawConfigs is Map) {
+      if (rawConfigs.length > maxGames) {
+        throw SnapshotFormatException(
+          'This snapshot contains too many configs (limit $maxGames).',
+        );
+      }
       for (final entry in rawConfigs.values) {
         if (entry is Map) configs.add(Map<String, dynamic>.from(entry));
       }
@@ -237,22 +373,54 @@ class SnapshotCodec {
     if (playtimeRoot != null) {
       playtimeRoot.forEach((key, value) {
         if (value is num) {
-          playtimeByTitle[key.toString()] = value.round();
+          if (value.isFinite && value >= 0) {
+            playtimeByTitle[key.toString()] = value.round().clamp(
+              0,
+              100000000,
+            );
+          }
         } else if (value is Map) {
           final map = Map<String, dynamic>.from(value);
-          playtimeByTitle[key.toString()] = pickInt(map, [
-            'minutes',
-            'total',
-            'seconds',
-          ], 0);
+          final minutes = pickInt(map, ['minutes', 'total', 'seconds'], 0);
+          playtimeByTitle[key.toString()] = minutes.clamp(0, 100000000);
         }
       });
     }
 
-    final configsByTitle = <String, Map<String, dynamic>>{};
-    for (final config in configs) {
-      final title = pickString(config, ['displayName', 'name', 'title']).trim();
-      if (title.isNotEmpty) configsByTitle[normalizeTitleKey(title)] = config;
+    List<Achievement> parseCache(Map<String, dynamic>? cacheMap) {
+      if (cacheMap == null || cacheMap.isEmpty) return const [];
+      final achievements = <Achievement>[];
+      final seen = <String>{};
+      for (final entry in cacheMap.entries) {
+        final id = entry.key.toString().trim();
+        if (id.isEmpty || !seen.add(id)) continue;
+        if (achievements.length >= Game.maxAchievementsPerGame) {
+          throw SnapshotFormatException(
+            'A game in this snapshot exceeds the maximum supported achievement limit (${Game.maxAchievementsPerGame}).',
+          );
+        }
+        final value = entry.value;
+        var unlocked = false;
+        DateTime? unlockedAt;
+        if (value is Map) {
+          final map = Map<String, dynamic>.from(value);
+          unlocked = pickBool(map, ['earned', 'unlocked', 'achieved']);
+          unlockedAt = parseDate(
+            pickValue(map, ['earned_time', 'earnedTime', 'unlockedAt']),
+          );
+        } else if (value is bool) {
+          unlocked = value;
+        }
+        achievements.add(
+          Achievement(
+            id: id,
+            name: _humanizeAchievementId(id),
+            unlocked: unlocked,
+            unlockedAt: unlockedAt,
+          ),
+        );
+      }
+      return achievements;
     }
 
     final gamesByKey = <String, Game>{};
@@ -264,6 +432,7 @@ class SnapshotCodec {
       final title = pickString(config, ['displayName', 'name', 'title']).trim();
       if (title.isEmpty) return;
       final titleKey = normalizeTitleKey(title);
+      if (titleKey.isEmpty) return;
       final platform = GamePlatform.fromId(
         pickString(config, ['platform', 'Platform', 'platform_id']),
       );
@@ -277,32 +446,12 @@ class SnapshotCodec {
       final updatedAt = summary == null
           ? addedAt ?? DateTime.now().toUtc()
           : parseDate(pickValue(summary, ['updated', 'updatedAt']));
-      final cacheMap = _findCacheFor(caches, title, titleKey, appId);
-
-      final achievements = <Achievement>[];
-      if (cacheMap != null) {
-        cacheMap.forEach((achKey, value) {
-          bool unlocked = false;
-          DateTime? unlockedAt;
-          if (value is Map) {
-            final map = Map<String, dynamic>.from(value);
-            unlocked = pickBool(map, ['earned', 'unlocked', 'achieved']);
-            unlockedAt = parseDate(
-              pickValue(map, ['earned_time', 'earnedTime', 'unlockedAt']),
-            );
-          } else if (value is bool) {
-            unlocked = value;
-          }
-          achievements.add(
-            Achievement(
-              id: achKey,
-              name: _humanizeAchievementId(achKey),
-              unlocked: unlocked,
-              unlockedAt: unlockedAt,
-            ),
-          );
-        });
-      }
+      final cacheKeys = <String>{
+        titleKey,
+        normalizeTitleKey(pickString(config, ['name'])),
+      }..removeWhere((key) => key.isEmpty);
+      final cacheMap = _findCacheFor(caches, cacheKeys, appId);
+      final achievements = parseCache(cacheMap);
 
       final summaryTotal = summary == null
           ? 0
@@ -323,18 +472,13 @@ class SnapshotCodec {
             : (summaryUnlocked > 0 || (playtimeByTitle[title] ?? 0) > 0
                   ? GameStatus.playing
                   : GameStatus.backlog),
-        coverUrl:
-            pickString(config, [
-              'coverUrl',
-              'cover_url',
-              'custom_cover_path',
-            ]).isEmpty
-            ? null
-            : pickString(config, [
-                'coverUrl',
-                'cover_url',
-                'custom_cover_path',
-              ]),
+        coverUrl: safeCoverImageRef(
+          pickString(config, [
+            'coverUrl',
+            'cover_url',
+            'custom_cover_path',
+          ]),
+        ),
         playtimeMinutes: playtimeByTitle[title] ?? 0,
         notes: pickString(config, ['notes']),
         tags: const [],
@@ -353,68 +497,59 @@ class SnapshotCodec {
       gamesByKey[titleKey] = game;
     }
 
-    for (final config in configs) {
-      final title = pickString(config, ['displayName', 'name', 'title']).trim();
-      if (title.isEmpty) continue;
-      final titleKey = normalizeTitleKey(title);
-      final summaryEntry = _findSummaryEntry(summaryEntries, title, titleKey);
-      addFromConfig(config, summaryEntry);
+    for (var i = 0; i < configs.length; i++) {
+      final config = configs[i];
+      try {
+        final title = pickString(config, [
+          'displayName',
+          'name',
+          'title',
+        ]).trim();
+        if (title.isEmpty) continue;
+        final titleKey = normalizeTitleKey(title);
+        final summaryEntry = _findSummaryEntry(summaryEntries, title, titleKey);
+        addFromConfig(config, summaryEntry);
+      } catch (error) {
+        warnings.add('Skipped desktop config #${i + 1}: $error');
+      }
     }
 
     for (final entry in summaryEntries.entries) {
-      final title = entry.key.toString();
-      final titleKey = normalizeTitleKey(title);
-      if (gamesByKey.containsKey(titleKey)) continue;
-      final summary = entry.value is Map
-          ? Map<String, dynamic>.from(entry.value as Map)
-          : <String, dynamic>{};
-      final platform = GamePlatform.fromId(pickString(summary, ['platform']));
-      final cacheMap = _findCacheFor(caches, title, titleKey, '');
-      final achievements = <Achievement>[];
-      if (cacheMap != null) {
-        cacheMap.forEach((achKey, value) {
-          bool unlocked = false;
-          DateTime? unlockedAt;
-          if (value is Map) {
-            final map = Map<String, dynamic>.from(value);
-            unlocked = pickBool(map, ['earned', 'unlocked', 'achieved']);
-            unlockedAt = parseDate(
-              pickValue(map, ['earned_time', 'earnedTime']),
-            );
-          } else if (value is bool) {
-            unlocked = value;
-          }
-          achievements.add(
-            Achievement(
-              id: achKey,
-              name: _humanizeAchievementId(achKey),
-              unlocked: unlocked,
-              unlockedAt: unlockedAt,
-            ),
-          );
-        });
+      try {
+        final title = entry.key.toString().trim();
+        final titleKey = normalizeTitleKey(title);
+        if (title.isEmpty || titleKey.isEmpty) continue;
+        if (gamesByKey.containsKey(titleKey)) continue;
+        final summary = entry.value is Map
+            ? Map<String, dynamic>.from(entry.value as Map)
+            : <String, dynamic>{};
+        final platform = GamePlatform.fromId(pickString(summary, ['platform']));
+        final cacheMap = _findCacheFor(caches, {titleKey}, '');
+        final achievements = parseCache(cacheMap);
+        final total = pickInt(summary, ['total']);
+        final unlocked = pickInt(summary, ['unlocked']);
+        final updated =
+            parseDate(pickValue(summary, ['updated', 'updatedAt'])) ??
+            DateTime.now().toUtc();
+        gamesByKey[titleKey] = Game(
+          id: 'desktop_${titleKey.replaceAll(' ', '_')}',
+          title: title,
+          platform: platform,
+          status: total > 0 && unlocked >= total
+              ? GameStatus.completed
+              : GameStatus.backlog,
+          playtimeMinutes: playtimeByTitle[title] ?? 0,
+          addedAt: updated,
+          updatedAt: updated,
+          achievements: achievements,
+          summaryTotal: achievements.isNotEmpty ? achievements.length : total,
+          summaryUnlocked: achievements.isNotEmpty
+              ? achievements.where((a) => a.unlocked).length
+              : unlocked,
+        );
+      } catch (error) {
+        warnings.add('Skipped desktop summary entry "${entry.key}": $error');
       }
-      final total = pickInt(summary, ['total']);
-      final unlocked = pickInt(summary, ['unlocked']);
-      final updated =
-          parseDate(pickValue(summary, ['updated', 'updatedAt'])) ??
-          DateTime.now().toUtc();
-      gamesByKey[titleKey] = Game(
-        id: 'desktop_${titleKey.replaceAll(' ', '_')}',
-        title: title,
-        platform: platform,
-        status: total > 0 && unlocked >= total
-            ? GameStatus.completed
-            : GameStatus.backlog,
-        playtimeMinutes: playtimeByTitle[title] ?? 0,
-        addedAt: updated,
-        updatedAt: updated,
-        achievements: achievements,
-        summaryTotal: achievements.isNotEmpty ? achievements.length : total,
-        summaryUnlocked: achievements.isNotEmpty
-            ? achievements.where((a) => a.unlocked).length
-            : unlocked,
-      );
     }
 
     if (configs.isEmpty && summaryEntries.isEmpty) {
@@ -423,37 +558,73 @@ class SnapshotCodec {
       );
     }
 
-    final accounts = _parseAccounts(root['accounts']);
+    if (gamesByKey.length > maxGames) {
+      throw SnapshotFormatException(
+        'This snapshot contains too many games (limit $maxGames).',
+      );
+    }
+
+    final parsedAccounts = _parseAccounts(root['accounts']);
+    warnings.addAll(parsedAccounts.warnings);
     return SnapshotImportData(
       games: gamesByKey.values.toList(),
-      accounts: accounts,
+      accounts: parsedAccounts.items,
       warnings: warnings,
     );
   }
 
+  static const _platformSuffixes = {
+    'steam',
+    'epic',
+    'epicofficial',
+    'gog',
+    'psn',
+    'playstation',
+    'xbox',
+    'nintendo',
+    'switch',
+    'retroachievements',
+    'ra',
+  };
+
+  /// Matches desktop cache filenames such as
+  /// `Black Myth Wukong_steam_achievements_cache.json` against the config's
+  /// display name and internal name without fuzzy substring matches.
   Map<String, dynamic>? _findCacheFor(
     Map<String, Map<String, dynamic>> caches,
-    String title,
-    String titleKey,
+    Set<String> titleKeys,
     String appId,
   ) {
-    if (caches.isEmpty) return null;
+    if (caches.isEmpty || titleKeys.isEmpty) return null;
+    final idLower = appId.trim().toLowerCase();
+    Map<String, dynamic>? byAppId;
     for (final entry in caches.entries) {
       final key = entry.key;
       final baseName = key.split('/').last.split('\\').last;
       final normalizedBase = normalizeTitleKey(
         baseName.replaceAll('_achievements_cache.json', ''),
       );
+      if (normalizedBase.isEmpty) continue;
       final normalizedKey = normalizeTitleKey(key);
-      if (normalizedBase == titleKey ||
-          normalizedKey == titleKey ||
-          normalizedBase.startsWith(titleKey) ||
-          normalizedKey.contains(titleKey) ||
-          (appId.isNotEmpty && normalizedBase.contains(appId.toLowerCase()))) {
+      if (titleKeys.contains(normalizedBase) ||
+          titleKeys.contains(normalizedKey)) {
         return entry.value;
       }
+      for (final titleKey in titleKeys) {
+        if (normalizedBase.startsWith('$titleKey ')) {
+          final suffix = normalizedBase
+              .substring(titleKey.length + 1)
+              .replaceAll(' ', '');
+          if (_platformSuffixes.contains(suffix)) return entry.value;
+        }
+      }
+      if (byAppId == null &&
+          idLower.isNotEmpty &&
+          (normalizedBase == idLower || normalizedBase.endsWith(' $idLower'))) {
+        byAppId = entry.value;
+      }
     }
-    return null;
+    return byAppId;
   }
 
   Map<String, dynamic>? _findSummaryEntry(
@@ -462,15 +633,8 @@ class SnapshotCodec {
     String titleKey,
   ) {
     for (final entry in summary.entries) {
-      if (entry.key.toString() == title ||
-          normalizeTitleKey(entry.key.toString()) == titleKey) {
-        if (entry.value is Map) {
-          return Map<String, dynamic>.from(entry.value as Map);
-        }
-      }
-    }
-    for (final entry in summary.entries) {
-      if (normalizeTitleKey(entry.key.toString()).startsWith(titleKey)) {
+      final key = entry.key.toString();
+      if (key == title || normalizeTitleKey(key) == titleKey) {
         if (entry.value is Map) {
           return Map<String, dynamic>.from(entry.value as Map);
         }
@@ -507,5 +671,11 @@ class SnapshotCodec {
 class _ParsedGames {
   const _ParsedGames(this.items, this.warnings);
   final List<Game> items;
+  final List<String> warnings;
+}
+
+class _ParsedAccounts {
+  const _ParsedAccounts(this.items, this.warnings);
+  final List<Account> items;
   final List<String> warnings;
 }

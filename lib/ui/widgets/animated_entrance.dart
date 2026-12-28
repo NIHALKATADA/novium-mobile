@@ -7,8 +7,8 @@ class AnimatedEntrance extends StatefulWidget {
     super.key,
     required this.child,
     this.index = 0,
-    this.offsetY = 16,
-    this.duration = const Duration(milliseconds: 460),
+    this.offsetY = 12,
+    this.duration = const Duration(milliseconds: 200),
   });
 
   final Widget child;
@@ -26,17 +26,32 @@ class _AnimatedEntranceState extends State<AnimatedEntrance>
   Timer? _delayTimer;
   late final Animation<double> _curve;
   late final Animation<Offset> _slide;
+  bool _started = false;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: widget.duration);
-    _curve = CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic);
+    _curve = CurvedAnimation(
+      parent: _controller,
+      curve: const Cubic(0.22, 1, 0.36, 1),
+    );
     _slide = Tween<Offset>(
       begin: Offset(0, widget.offsetY / 100),
       end: Offset.zero,
     ).animate(_curve);
-    final delay = Duration(milliseconds: (widget.index.clamp(0, 10)) * 45);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1.0;
+      return;
+    }
+    final delay = Duration(milliseconds: (widget.index.clamp(0, 8)) * 30);
     if (delay == Duration.zero) {
       _controller.forward();
     } else {
@@ -55,6 +70,9 @@ class _AnimatedEntranceState extends State<AnimatedEntrance>
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return widget.child;
+    }
     return FadeTransition(
       opacity: _curve,
       child: SlideTransition(position: _slide, child: widget.child),

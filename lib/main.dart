@@ -2,33 +2,151 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'app.dart';
-import 'core/services/key_value_store.dart';
 import 'core/state/app_store.dart';
+import 'core/theme/novium_theme.dart';
+import 'ui/widgets/gradient_button.dart';
+import 'ui/widgets/page_heading.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _applySystemBars(const Color(0xFF08080C));
+  await _bootstrapApp();
+}
 
+void _applySystemBars(Color navigationBarColor) {
   SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
+    SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF03050A),
+      systemNavigationBarColor: navigationBarColor,
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
+}
 
-  AppStore store;
+Future<void> _bootstrapApp() async {
   try {
-    store = await AppStore.create();
-  } catch (_) {
-    store = AppStore(storage: MemoryKeyValueStore());
-    await store.init();
+    final store = await AppStore.create();
+    const seedDemo = bool.fromEnvironment('NOVIUM_DEMO');
+    if (seedDemo && store.games.isEmpty) {
+      await store.loadDemoData();
+    }
+    runApp(NoviumApp(store: store));
+  } catch (error) {
+    runApp(_StartupErrorApp(message: error.toString()));
+  }
+}
+
+/// Shown instead of silently falling back to an in-memory store (which would
+/// make every change look saved and then vanish on the next launch).
+class _StartupErrorApp extends StatefulWidget {
+  const _StartupErrorApp({required this.message});
+
+  final String message;
+
+  @override
+  State<_StartupErrorApp> createState() => _StartupErrorAppState();
+}
+
+class _StartupErrorAppState extends State<_StartupErrorApp> {
+  bool _retrying = false;
+
+  Future<void> _retry() async {
+    if (_retrying) return;
+    setState(() => _retrying = true);
+    await _bootstrapApp();
+    if (mounted) setState(() => _retrying = false);
   }
 
-  const seedDemo = bool.fromEnvironment('NOVIUM_DEMO');
-  if (seedDemo && store.games.isEmpty) {
-    await store.loadDemoData();
-  }
+  @override
+  Widget build(BuildContext context) {
+    const bg = Color(0xFF08080C);
+    const surface = Color(0xFF101017);
+    const border = Color(0x22FFFFFF);
+    const textPrimary = Color(0xFFF4F4F7);
+    const textMuted = Color(0xFF9494A8);
+    const danger = Color(0xFFEF4444);
 
-  runApp(NoviumApp(store: store));
+    return MaterialApp(
+      title: 'Novium',
+      debugShowCheckedModeBanner: false,
+      themeMode: ThemeMode.dark,
+      theme: buildNoviumTheme(accentId: 'mono', oledBlack: false),
+      home: Scaffold(
+        backgroundColor: bg,
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const BrandMark(size: 58),
+                    const SizedBox(height: 20),
+                    const Text(
+                      'Could not load your library',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: textPrimary,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Novium could not open its local storage, so saving is '
+                      'disabled to avoid losing your data. Free up some '
+                      'storage space or restart the app, then try again.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: textMuted, height: 1.4),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: danger.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: SelectableText(
+                        widget.message,
+                        style: const TextStyle(
+                          color: textMuted,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    NoviumButton(
+                      label: _retrying ? 'Retrying...' : 'Try again',
+                      icon: Icons.refresh_rounded,
+                      expand: true,
+                      onPressed: _retrying ? null : _retry,
+                    ),
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: _retrying
+                          ? null
+                          : () => SystemChannels.platform.invokeMethod<void>(
+                              'SystemNavigator.pop',
+                            ),
+                      child: const Text('Close'),
+                    ),
+                    const SizedBox(height: 8),
+                    const SizedBox(height: 1, child: ColoredBox(color: border)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

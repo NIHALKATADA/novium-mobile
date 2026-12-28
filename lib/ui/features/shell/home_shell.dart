@@ -58,10 +58,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   void _goTo(int index) {
     if (index == _index) return;
+    final previous = _index;
     setState(() => _index = index);
+    if (!_pageController.hasClients) return;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion || (index - previous).abs() > 1) {
+      _pageController.jumpToPage(index);
+      return;
+    }
     _pageController.animateToPage(
       index,
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic,
     );
   }
@@ -92,90 +99,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       children: pages,
     );
 
+    if (wide) {
+      return Scaffold(
+        backgroundColor: palette.bg,
+        body: SafeArea(
+          child: Row(
+            children: [
+              _SideRail(index: _index, onSelect: _goTo, onAdd: _openAdd),
+              Expanded(child: pageView),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: palette.bg,
-      body: Stack(
-        children: [
-          const Positioned.fill(child: _AmbientBackground()),
-          if (wide)
-            SafeArea(
-              child: Row(
-                children: [
-                  _SideRail(index: _index, onSelect: _goTo, onAdd: _openAdd),
-                  Expanded(child: pageView),
-                ],
-              ),
-            )
-          else
-            pageView,
-          if (!wide)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(
-                top: false,
-                child: _BottomNav(
-                  index: _index,
-                  onSelect: _goTo,
-                  onAdd: _openAdd,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _AmbientBackground extends StatelessWidget {
-  const _AmbientBackground();
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return IgnorePointer(
-      child: Stack(
-        children: [
-          Positioned(
-            top: -180,
-            right: -130,
-            child: Container(
-              width: 460,
-              height: 460,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    palette.accent.withValues(
-                      alpha: palette.isOled ? 0.095 : 0.13,
-                    ),
-                    palette.accent.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 320,
-            left: -180,
-            child: Container(
-              width: 420,
-              height: 420,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [
-                    palette.accent2.withValues(
-                      alpha: palette.isOled ? 0.055 : 0.09,
-                    ),
-                    palette.accent2.withValues(alpha: 0),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
+      body: pageView,
+      bottomNavigationBar: _BottomNav(
+        index: _index,
+        onSelect: _goTo,
+        onAdd: _openAdd,
       ),
     );
   }
@@ -195,67 +139,65 @@ class _BottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-      child: Container(
-        height: 66,
-        decoration: BoxDecoration(
-          color: palette.surface.withValues(alpha: 0.97),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: palette.borderStrong),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.5),
-              blurRadius: 28,
-              offset: const Offset(0, 12),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: _NavItem(
-                key: const ValueKey('nav-home'),
-                icon: Icons.auto_awesome_rounded,
-                label: 'Home',
-                selected: index == 0,
-                onTap: () => onSelect(0),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.bgAccent,
+        border: Border(top: BorderSide(color: palette.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 60,
+          child: Row(
+            children: [
+              Expanded(
+                child: _NavItem(
+                  key: const ValueKey('nav-home'),
+                  icon: Icons.home_outlined,
+                  activeIcon: Icons.home_rounded,
+                  label: 'Home',
+                  selected: index == 0,
+                  onTap: () => onSelect(0),
+                ),
               ),
-            ),
-            Expanded(
-              child: _NavItem(
-                key: const ValueKey('nav-library'),
-                icon: Icons.grid_view_rounded,
-                label: 'Library',
-                selected: index == 1,
-                onTap: () => onSelect(1),
+              Expanded(
+                child: _NavItem(
+                  key: const ValueKey('nav-library'),
+                  icon: Icons.grid_view_outlined,
+                  activeIcon: Icons.grid_view_rounded,
+                  label: 'Library',
+                  selected: index == 1,
+                  onTap: () => onSelect(1),
+                ),
               ),
-            ),
-            Expanded(
-              child: _AddNavButton(
-                key: const ValueKey('nav-add'),
-                onTap: onAdd,
+              Expanded(
+                child: _AddNavButton(
+                  key: const ValueKey('nav-add'),
+                  onTap: onAdd,
+                ),
               ),
-            ),
-            Expanded(
-              child: _NavItem(
-                key: const ValueKey('nav-account'),
-                icon: Icons.cloud_sync_rounded,
-                label: 'Account',
-                selected: index == 2,
-                onTap: () => onSelect(2),
+              Expanded(
+                child: _NavItem(
+                  key: const ValueKey('nav-account'),
+                  icon: Icons.cloud_outlined,
+                  activeIcon: Icons.cloud_done_rounded,
+                  label: 'Account',
+                  selected: index == 2,
+                  onTap: () => onSelect(2),
+                ),
               ),
-            ),
-            Expanded(
-              child: _NavItem(
-                key: const ValueKey('nav-settings'),
-                icon: Icons.tune_rounded,
-                label: 'Settings',
-                selected: index == 3,
-                onTap: () => onSelect(3),
+              Expanded(
+                child: _NavItem(
+                  key: const ValueKey('nav-settings'),
+                  icon: Icons.tune_outlined,
+                  activeIcon: Icons.tune_rounded,
+                  label: 'Settings',
+                  selected: index == 3,
+                  onTap: () => onSelect(3),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -266,12 +208,14 @@ class _NavItem extends StatelessWidget {
   const _NavItem({
     super.key,
     required this.icon,
+    required this.activeIcon,
     required this.label,
     required this.selected,
     required this.onTap,
   });
 
   final IconData icon;
+  final IconData activeIcon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -279,40 +223,50 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
       onTap: onTap,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: selected
-                  ? palette.accent.withValues(alpha: 0.16)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedContainer(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              width: selected ? 18 : 0,
+              height: 2,
+              margin: const EdgeInsets.only(bottom: 5),
+              decoration: BoxDecoration(
+                color: palette.accent,
+                borderRadius: BorderRadius.circular(999),
+              ),
             ),
-            child: Icon(
-              icon,
+            Icon(
+              selected ? activeIcon : icon,
               size: 20,
               color: selected ? palette.accent : palette.textMuted,
             ),
-          ),
-          const SizedBox(height: 3),
-          AnimatedDefaultTextStyle(
-            duration: const Duration(milliseconds: 200),
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-              color: selected ? palette.textPrimary : palette.textMuted,
-              letterSpacing: 0.1,
+            const SizedBox(height: 3),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 10,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? palette.textPrimary : palette.textMuted,
+              ),
             ),
-            child: Text(label),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -327,26 +281,33 @@ class _AddNavButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Center(
-      child: GestureDetector(
+      child: Semantics(
+        button: true,
+        label: 'Add game',
         onTap: onTap,
-        child: Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: palette.accentGradient,
-            boxShadow: [
-              BoxShadow(
-                color: palette.accent.withValues(alpha: 0.38),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: Container(
+                width: 40,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: palette.surfaceHigh,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: palette.borderStrong),
+                ),
+                child: Icon(
+                  Icons.add_rounded,
+                  color: palette.textPrimary,
+                  size: 20,
+                ),
               ),
-            ],
-          ),
-          child: Icon(
-            Icons.add_rounded,
-            color: inkOn(palette.accent),
-            size: 26,
+            ),
           ),
         ),
       ),
@@ -369,26 +330,24 @@ class _SideRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Container(
-      width: 88,
-      margin: const EdgeInsets.fromLTRB(14, 14, 0, 14),
+      width: 78,
       decoration: BoxDecoration(
-        color: palette.surface.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: palette.border),
+        color: palette.bgAccent,
+        border: Border(right: BorderSide(color: palette.border)),
       ),
       child: Column(
         children: [
-          const SizedBox(height: 18),
-          const BrandMark(size: 36),
-          const SizedBox(height: 26),
+          const SizedBox(height: 16),
+          const BrandMark(size: 32),
+          const SizedBox(height: 24),
           _RailItem(
             key: const ValueKey('nav-home'),
-            icon: Icons.auto_awesome_rounded,
+            icon: Icons.home_rounded,
             label: 'Home',
             selected: index == 0,
             onTap: () => onSelect(0),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           _RailItem(
             key: const ValueKey('nav-library'),
             icon: Icons.grid_view_rounded,
@@ -396,40 +355,17 @@ class _SideRail extends StatelessWidget {
             selected: index == 1,
             onTap: () => onSelect(1),
           ),
-          const SizedBox(height: 16),
-          GestureDetector(
-            key: const ValueKey('nav-add'),
-            onTap: onAdd,
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: palette.accentGradient,
-                boxShadow: [
-                  BoxShadow(
-                    color: palette.accent.withValues(alpha: 0.35),
-                    blurRadius: 16,
-                    offset: const Offset(0, 5),
-                  ),
-                ],
-              ),
-              child: Icon(
-                Icons.add_rounded,
-                color: inkOn(palette.accent),
-                size: 24,
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          _AddNavButton(key: const ValueKey('nav-add'), onTap: onAdd),
+          const SizedBox(height: 14),
           _RailItem(
             key: const ValueKey('nav-account'),
-            icon: Icons.cloud_sync_rounded,
+            icon: Icons.cloud_done_rounded,
             label: 'Account',
             selected: index == 2,
             onTap: () => onSelect(2),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           _RailItem(
             key: const ValueKey('nav-settings'),
             icon: Icons.tune_rounded,
@@ -460,42 +396,57 @@ class _RailItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        width: 60,
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        decoration: BoxDecoration(
-          color: selected
-              ? palette.accent.withValues(alpha: 0.15)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
+          width: 58,
+          constraints: const BoxConstraints(minHeight: 48),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
             color: selected
-                ? palette.accent.withValues(alpha: 0.25)
+                ? palette.accent.withValues(alpha: 0.14)
                 : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected
+                  ? palette.accent.withValues(alpha: 0.28)
+                  : Colors.transparent,
+            ),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 20,
-              color: selected ? palette.accent : palette.textMuted,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 9.5,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: selected ? palette.textPrimary : palette.textMuted,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 19,
+                color: selected ? palette.accent : palette.textMuted,
               ),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 9.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? palette.textPrimary : palette.textMuted,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

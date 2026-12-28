@@ -134,6 +134,42 @@ class NoviumSheet extends StatelessWidget {
   }
 }
 
+/// Inline validation error shown inside a sheet near the field it belongs to.
+class SheetErrorText extends StatelessWidget {
+  const SheetErrorText(this.message, {super.key});
+
+  final String? message;
+
+  @override
+  Widget build(BuildContext context) {
+    if (message == null || message!.isEmpty) return const SizedBox.shrink();
+    final palette = context.palette;
+    return Semantics(
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.error_outline_rounded, size: 15, color: palette.danger),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                message!,
+                style: context.texts.bodySmall?.copyWith(
+                  color: palette.danger,
+                  fontSize: 12,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class SheetLabel extends StatelessWidget {
   const SheetLabel(this.text, {super.key, this.top = 16});
   final String text;
@@ -144,11 +180,11 @@ class SheetLabel extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.only(top: top, bottom: 8),
       child: Text(
-        text.toUpperCase(),
-        style: context.texts.labelSmall?.copyWith(
-          color: context.palette.textMuted,
-          fontSize: 10.5,
-          letterSpacing: 1.1,
+        text,
+        style: context.texts.labelMedium?.copyWith(
+          color: context.palette.textSecondary,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
         ),
       ),
     );

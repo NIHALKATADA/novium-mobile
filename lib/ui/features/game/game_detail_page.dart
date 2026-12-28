@@ -11,7 +11,6 @@ import '../../widgets/gradient_button.dart';
 import '../../widgets/novium_card.dart';
 import '../../widgets/novium_toast.dart';
 import '../../widgets/platform_badge.dart';
-import '../../widgets/progress_ring.dart';
 import '../../widgets/sheet_scaffold.dart';
 import 'add_edit_game_sheet.dart';
 
@@ -124,7 +123,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
       return Scaffold(
         appBar: AppBar(title: const Text('Game')),
         body: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(16),
           child: EmptyState(
             icon: Icons.search_off_rounded,
             title: 'Game not found',
@@ -155,23 +154,24 @@ class _GameDetailPageState extends State<GameDetailPage> {
     };
 
     return Scaffold(
+      backgroundColor: palette.bg,
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
           SliverAppBar(
-            expandedHeight: 310,
+            expandedHeight: 210,
             pinned: true,
             stretch: true,
             backgroundColor: palette.bg,
             surfaceTintColor: Colors.transparent,
             leadingWidth: 62,
             leading: Padding(
-              padding: const EdgeInsets.only(left: 16),
+              padding: const EdgeInsets.only(left: 14),
               child: Center(
                 child: CircleIconButton(
                   icon: Icons.arrow_back_rounded,
                   tooltip: 'Back',
-                  background: Colors.black.withValues(alpha: 0.45),
+                  background: Colors.black.withValues(alpha: 0.6),
                   onTap: () => Navigator.of(context).maybePop(),
                 ),
               ),
@@ -181,9 +181,9 @@ class _GameDetailPageState extends State<GameDetailPage> {
                 padding: const EdgeInsets.only(right: 8),
                 child: Center(
                   child: CircleIconButton(
-                    icon: Icons.edit_rounded,
+                    icon: Icons.edit_outlined,
                     tooltip: 'Edit game',
-                    background: Colors.black.withValues(alpha: 0.45),
+                    background: Colors.black.withValues(alpha: 0.6),
                     onTap: () => _edit(game),
                   ),
                 ),
@@ -194,7 +194,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
                   child: CircleIconButton(
                     icon: Icons.delete_outline_rounded,
                     tooltip: 'Delete game',
-                    background: Colors.black.withValues(alpha: 0.45),
+                    background: Colors.black.withValues(alpha: 0.6),
                     onTap: () => _delete(game),
                   ),
                 ),
@@ -205,13 +205,10 @@ class _GameDetailPageState extends State<GameDetailPage> {
               background: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Hero(
-                    tag: 'cover-${game.id}',
-                    child: GameCover(
-                      game: game,
-                      borderRadius: 0,
-                      showPlatformGlow: false,
-                    ),
+                  GameCover(
+                    game: game,
+                    borderRadius: 0,
+                    variant: GameCoverVariant.hero,
                   ),
                   DecoratedBox(
                     decoration: BoxDecoration(
@@ -219,12 +216,12 @@ class _GameDetailPageState extends State<GameDetailPage> {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Colors.black.withValues(alpha: 0.35),
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.25),
+                          Colors.black.withValues(alpha: 0.45),
+                          Colors.black.withValues(alpha: 0.15),
+                          palette.bg.withValues(alpha: 0.85),
                           palette.bg,
                         ],
-                        stops: const [0.0, 0.32, 0.7, 1.0],
+                        stops: const [0.0, 0.4, 0.82, 1.0],
                       ),
                     ),
                   ),
@@ -234,60 +231,90 @@ class _GameDetailPageState extends State<GameDetailPage> {
           ),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 80),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 48),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(game.title, style: context.texts.headlineLarge),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      PlatformBadge(
-                        platform: game.platform,
-                        detail: game.platformDetail,
-                      ),
-                      StatusPill(status: game.status),
-                      _MetaPill(
-                        icon: Icons.schedule_rounded,
-                        label: formatPlaytime(game.playtimeMinutes),
-                      ),
-                      if (game.developer.trim().isNotEmpty)
-                        _MetaPill(
-                          icon: Icons.apartment_rounded,
-                          label: game.developer,
+                      Hero(
+                        tag: 'cover-${game.id}',
+                        child: Container(
+                          width: 74,
+                          height: 110,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: palette.borderStrong),
+                          ),
+                          child: GameCover(
+                            game: game,
+                            borderRadius: 9,
+                            variant: GameCoverVariant.poster,
+                          ),
                         ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              game.title,
+                              style: context.texts.headlineMedium?.copyWith(
+                                fontSize: 20,
+                                height: 1.2,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                PlatformBadge(
+                                  platform: game.platform,
+                                  detail: game.platformDetail,
+                                  compact: true,
+                                ),
+                                StatusPill(status: game.status, compact: true),
+                                if (game.playtimeMinutes > 0)
+                                  _MetaPill(
+                                    icon: Icons.schedule_rounded,
+                                    label: formatPlaytime(game.playtimeMinutes),
+                                  ),
+                                if (game.developer.trim().isNotEmpty)
+                                  _MetaPill(
+                                    icon: Icons.apartment_rounded,
+                                    label: game.developer,
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
-                  ),
-                  const SizedBox(height: 12),
-                  _InteractiveRating(
-                    rating: game.rating,
-                    onChanged: (value) async {
-                      await store.setGameRating(game.id, value);
-                    },
                   ),
                   if (game.notes.trim().isNotEmpty) ...[
                     const SizedBox(height: 14),
                     NoviumCard(
-                      padding: const EdgeInsets.all(15),
-                      borderRadius: 18,
+                      padding: const EdgeInsets.all(13),
+                      borderRadius: 12,
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Icon(
                             Icons.sticky_note_2_outlined,
-                            size: 18,
-                            color: palette.accent,
+                            size: 16,
+                            color: palette.textMuted,
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 9),
                           Expanded(
                             child: Text(
                               game.notes,
                               style: context.texts.bodyMedium?.copyWith(
                                 color: palette.textSecondary,
-                                fontSize: 13.5,
+                                fontSize: 13,
                                 height: 1.45,
                               ),
                             ),
@@ -297,37 +324,34 @@ class _GameDetailPageState extends State<GameDetailPage> {
                     ),
                   ],
                   if (game.tags.isNotEmpty) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     Wrap(
-                      spacing: 7,
-                      runSpacing: 7,
+                      spacing: 6,
+                      runSpacing: 6,
                       children: [
                         for (final tag in game.tags)
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
+                              horizontal: 8,
+                              vertical: 4,
                             ),
                             decoration: BoxDecoration(
-                              color: palette.accent.withValues(alpha: 0.09),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: palette.accent.withValues(alpha: 0.2),
-                              ),
+                              color: palette.surfaceHigh,
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(color: palette.border),
                             ),
                             child: Text(
                               '#$tag',
                               style: context.texts.labelSmall?.copyWith(
                                 fontSize: 10.5,
-                                letterSpacing: 0.2,
-                                color: palette.accent,
+                                color: palette.textSecondary,
                               ),
                             ),
                           ),
                       ],
                     ),
                   ],
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
                   _ProgressCard(
                     game: game,
                     canRefresh: canRefresh,
@@ -338,7 +362,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
                     onLogPlaytime: () => _logPlaytime(game),
                     onEdit: () => _edit(game),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   SectionHeader(
                     title: 'Achievements',
                     subtitle: game.totalAchievements == 0
@@ -347,6 +371,8 @@ class _GameDetailPageState extends State<GameDetailPage> {
                     trailing: CircleIconButton(
                       icon: Icons.add_rounded,
                       tooltip: 'Add achievement',
+                      size: 34,
+                      iconSize: 18,
                       onTap: () => _openAchievementEditor(game),
                     ),
                   ),
@@ -364,7 +390,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
                               () => _filter = _AchievementFilter.all,
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 7),
                           _FilterChip(
                             label: 'Unlocked (${game.unlockedAchievements})',
                             selected: _filter == _AchievementFilter.unlocked,
@@ -372,7 +398,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
                               () => _filter = _AchievementFilter.unlocked,
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 7),
                           _FilterChip(
                             label:
                                 'Locked (${achievements.length - game.unlockedAchievements})',
@@ -384,15 +410,15 @@ class _GameDetailPageState extends State<GameDetailPage> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                   ],
                   if (achievements.isEmpty)
                     EmptyState(
                       icon: Icons.emoji_events_outlined,
                       title: 'No achievement checklist yet',
                       message: game.summaryTotal > 0
-                          ? 'Imported progress shows ${game.summaryUnlocked} of ${game.summaryTotal} unlocked. Refresh from the linked account to load the full checklist.'
-                          : 'Add achievements manually or link Steam / RetroAchievements to sync them automatically.',
+                          ? 'Imported progress shows ${game.summaryUnlocked} of ${game.summaryTotal} unlocked. Sync from desktop Novium or refresh a linked account for full details.'
+                          : 'Add achievements manually or sync from desktop Novium.',
                       compact: true,
                       actions: [
                         if (canRefresh)
@@ -415,12 +441,12 @@ class _GameDetailPageState extends State<GameDetailPage> {
                     )
                   else if (filteredAchievements.isEmpty)
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      padding: const EdgeInsets.symmetric(vertical: 24),
                       child: Center(
                         child: Text(
                           _filter == _AchievementFilter.unlocked
-                              ? 'No achievements unlocked yet. Keep going!'
-                              : 'Every achievement is unlocked. Nice work!',
+                              ? 'No achievements unlocked yet.'
+                              : 'Every achievement is unlocked.',
                           textAlign: TextAlign.center,
                           style: context.texts.bodySmall?.copyWith(
                             color: palette.textMuted,
@@ -440,14 +466,14 @@ class _GameDetailPageState extends State<GameDetailPage> {
                           achievement: achievement,
                         ),
                       ),
-                      const SizedBox(height: 9),
+                      const SizedBox(height: 8),
                     ],
                   if (achievements.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Center(
                       child: TextButton.icon(
                         onPressed: () => _openAchievementEditor(game),
-                        icon: const Icon(Icons.add_rounded, size: 17),
+                        icon: const Icon(Icons.add_rounded, size: 16),
                         label: const Text('Add achievement'),
                       ),
                     ),
@@ -472,75 +498,30 @@ class _MetaPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: palette.surfaceHigh.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(10),
+        color: palette.surfaceHigh,
+        borderRadius: BorderRadius.circular(6),
         border: Border.all(color: palette.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: palette.textMuted),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: context.texts.labelSmall?.copyWith(
-              fontSize: 10.5,
-              letterSpacing: 0.2,
-              color: palette.textSecondary,
+          Icon(icon, size: 11, color: palette.textMuted),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.texts.labelSmall?.copyWith(
+                fontSize: 10.5,
+                color: palette.textSecondary,
+              ),
             ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _InteractiveRating extends StatelessWidget {
-  const _InteractiveRating({required this.rating, required this.onChanged});
-
-  final double? rating;
-  final ValueChanged<double?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return Row(
-      children: [
-        for (var i = 1; i <= 5; i++)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () =>
-                onChanged(rating == i.toDouble() ? null : i.toDouble()),
-            child: Padding(
-              padding: const EdgeInsets.only(right: 3, top: 2, bottom: 2),
-              child: Icon(
-                rating == null
-                    ? Icons.star_outline_rounded
-                    : (rating! >= i - 0.25
-                          ? Icons.star_rounded
-                          : (rating! >= i - 0.75
-                                ? Icons.star_half_rounded
-                                : Icons.star_outline_rounded)),
-                size: 21,
-                color: rating == null || rating! < i - 0.75
-                    ? palette.textMuted
-                    : palette.warning,
-              ),
-            ),
-          ),
-        const SizedBox(width: 6),
-        Text(
-          rating == null
-              ? 'Rate this game'
-              : '${rating!.toStringAsFixed(rating! % 1 == 0 ? 0 : 1)} / 5',
-          style: context.texts.bodySmall?.copyWith(
-            color: palette.textMuted,
-            fontSize: 12,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -571,50 +552,13 @@ class _ProgressCard extends StatelessWidget {
     final palette = context.palette;
     final summaryOnly = game.achievements.isEmpty && game.summaryTotal > 0;
     return NoviumCard(
-      padding: const EdgeInsets.all(18),
-      borderRadius: 24,
-      borderColor: palette.accent.withValues(alpha: 0.18),
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          Color.lerp(palette.surface, palette.accent, 0.12)!,
-          palette.surface,
-        ],
-      ),
+      padding: const EdgeInsets.all(15),
+      borderRadius: 14,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              ProgressRing(
-                value: game.completionRatio,
-                size: 92,
-                strokeWidth: 8,
-                colors: game.isPerfect
-                    ? [palette.success, palette.accent2]
-                    : null,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${game.completionPercent}%',
-                      style: context.texts.titleLarge?.copyWith(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      'unlocked',
-                      style: context.texts.bodySmall?.copyWith(
-                        fontSize: 9,
-                        color: palette.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -623,67 +567,57 @@ class _ProgressCard extends StatelessWidget {
                       'Achievement progress',
                       style: context.texts.titleMedium,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       game.totalAchievements == 0
                           ? 'No achievements tracked yet'
-                          : '${game.unlockedAchievements} of ${game.totalAchievements} unlocked${game.isPerfect ? ' - perfect!' : ''}',
+                          : '${game.unlockedAchievements} of ${game.totalAchievements} unlocked${game.isPerfect ? ' · Perfect' : ''}',
                       style: context.texts.bodySmall?.copyWith(
                         color: palette.textSecondary,
-                        fontSize: 12.5,
+                        fontSize: 12,
                       ),
                     ),
-                    if (summaryOnly) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        'Imported summary counts. Refresh the linked account to load individual achievements.',
-                        style: context.texts.bodySmall?.copyWith(
-                          color: palette.textMuted,
-                          fontSize: 11.5,
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
-                    if (canRefresh && linkedLabel.isNotEmpty) ...[
-                      const SizedBox(height: 5),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.link_rounded,
-                            size: 12,
-                            color: palette.accent2,
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              'Linked to $linkedLabel',
-                              overflow: TextOverflow.ellipsis,
-                              style: context.texts.labelSmall?.copyWith(
-                                fontSize: 10.5,
-                                letterSpacing: 0.1,
-                                color: palette.textMuted,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
                   ],
+                ),
+              ),
+              Text(
+                '${game.completionPercent}%',
+                style: context.texts.headlineSmall?.copyWith(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  color: game.isPerfect ? palette.success : palette.textPrimary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          GameProgressBar(
+            value: game.completionRatio,
+            height: 5,
+            colors: game.isPerfect ? [palette.success] : null,
+          ),
+          if (summaryOnly) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Imported summary counts. Re-sync from desktop Novium for the full checklist.',
+              style: context.texts.bodySmall?.copyWith(
+                color: palette.textMuted,
+                fontSize: 11.5,
+              ),
+            ),
+          ],
           if (refreshStatus.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Text(
               refreshStatus,
               style: context.texts.bodySmall?.copyWith(
-                color: palette.accent2,
+                color: palette.accent,
                 fontSize: 12,
               ),
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -736,28 +670,38 @@ class _FilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected
-              ? palette.accent.withValues(alpha: 0.16)
-              : palette.surfaceHigh.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected
-                ? palette.accent.withValues(alpha: 0.5)
-                : palette.border,
-          ),
-        ),
-        child: Text(
-          label,
-          style: context.texts.labelMedium?.copyWith(
-            fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-            color: selected ? palette.textPrimary : palette.textSecondary,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 38),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: selected
+                  ? palette.accent.withValues(alpha: 0.16)
+                  : palette.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: selected
+                    ? palette.accent.withValues(alpha: 0.5)
+                    : palette.border,
+              ),
+            ),
+            child: Text(
+              label,
+              style: context.texts.labelMedium?.copyWith(
+                fontSize: 11.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? palette.textPrimary : palette.textSecondary,
+              ),
+            ),
           ),
         ),
       ),
@@ -807,8 +751,8 @@ class _PlaytimeSheetState extends State<_PlaytimeSheet> {
           ),
           const SizedBox(height: 16),
           Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               for (final minutes in [15, 30, 60, 120, 180])
                 NoviumButton(
@@ -914,20 +858,36 @@ class _AchievementEditorSheetState extends State<_AchievementEditorSheet> {
                 ? (existing.unlocked ? existing.unlockedAt ?? now : now)
                 : null,
           );
-    if (existing == null) {
-      await store.addAchievement(widget.game.id, achievement);
-    } else {
-      await store.updateAchievement(widget.game.id, achievement);
+    try {
+      if (existing == null) {
+        await store.addAchievement(widget.game.id, achievement);
+      } else {
+        await store.updateAchievement(widget.game.id, achievement);
+      }
+      if (mounted) Navigator.of(context).pop();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _saving = false);
+        showNoviumToast(context, store.describeError(error), error: true);
+      }
     }
-    if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _delete() async {
+    if (_saving) return;
     final existing = widget.achievement;
     if (existing == null) return;
     final store = StoreScope.of(context);
-    await store.removeAchievement(widget.game.id, existing.id);
-    if (mounted) Navigator.of(context).pop();
+    setState(() => _saving = true);
+    try {
+      await store.removeAchievement(widget.game.id, existing.id);
+      if (mounted) Navigator.of(context).pop();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _saving = false);
+        showNoviumToast(context, store.describeError(error), error: true);
+      }
+    }
   }
 
   @override
@@ -985,8 +945,8 @@ class _AchievementEditorSheetState extends State<_AchievementEditorSheet> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             decoration: BoxDecoration(
-              color: palette.surfaceHigh.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(16),
+              color: palette.surfaceHigh,
+              borderRadius: BorderRadius.circular(11),
               border: Border.all(color: palette.border),
             ),
             child: Row(
@@ -997,7 +957,7 @@ class _AchievementEditorSheetState extends State<_AchievementEditorSheet> {
                     children: [
                       Text(
                         'Unlocked',
-                        style: context.texts.titleSmall?.copyWith(fontSize: 14),
+                        style: context.texts.titleSmall?.copyWith(fontSize: 13.5),
                       ),
                       Text(
                         _unlocked ? 'Marked as earned' : 'Still locked',

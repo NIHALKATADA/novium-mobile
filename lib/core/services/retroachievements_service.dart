@@ -255,12 +255,19 @@ class RetroAchievementsService {
   static String? resolveImageUrl(String? path) {
     final trimmed = path?.trim() ?? '';
     if (trimmed.isEmpty) return null;
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed;
+    final String candidate;
+    if (trimmed.startsWith('https://')) {
+      candidate = trimmed;
+    } else if (trimmed.startsWith('http://')) {
+      candidate = 'https://${trimmed.substring('http://'.length)}';
+    } else if (trimmed.startsWith('//')) {
+      candidate = 'https:$trimmed';
+    } else if (trimmed.startsWith('/')) {
+      candidate = 'https://retroachievements.org$trimmed';
+    } else {
+      candidate = 'https://retroachievements.org/$trimmed';
     }
-    if (trimmed.startsWith('//')) return 'https:$trimmed';
-    if (trimmed.startsWith('/')) return 'https://retroachievements.org$trimmed';
-    return 'https://retroachievements.org/$trimmed';
+    return safeImageUrl(candidate);
   }
 
   static String? _nullableImage(String path) => resolveImageUrl(path);
@@ -318,7 +325,7 @@ class RetroAchievementsService {
       );
     }
     try {
-      final decoded = jsonDecode(response.body);
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
       throw const FormatException();
     } catch (_) {

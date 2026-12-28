@@ -59,7 +59,6 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
   late final TextEditingController _developerController;
   late GamePlatform _platform;
   late GameStatus _status;
-  double? _rating;
   late final List<_AchievementDraft> _drafts;
   bool _saving = false;
 
@@ -73,7 +72,10 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
     _platformDetailController = TextEditingController(
       text: existing?.platformDetail ?? '',
     );
-    _coverUrlController = TextEditingController(text: existing?.coverUrl ?? '');
+    final existingCover = existing?.coverUrl ?? '';
+    _coverUrlController = TextEditingController(
+      text: existingCover.startsWith('data:image/') ? '' : existingCover,
+    );
     final hours = (existing?.playtimeMinutes ?? 0) / 60.0;
     _playtimeController = TextEditingController(
       text: existing == null || existing.playtimeMinutes == 0
@@ -91,7 +93,6 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
     );
     _platform = existing?.platform ?? widget.initialPlatform;
     _status = existing?.status ?? GameStatus.backlog;
-    _rating = existing?.rating;
     _drafts = (existing?.achievements ?? const <Achievement>[])
         .map(
           (achievement) => _AchievementDraft(
@@ -190,6 +191,12 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
       );
     }
 
+    final enteredCover = _coverUrlController.text.trim();
+    final existingCover = existing?.coverUrl ?? '';
+    final resolvedCover = enteredCover.isNotEmpty
+        ? enteredCover
+        : (existingCover.startsWith('data:image/') ? existingCover : null);
+
     final Game game;
     if (existing != null) {
       game = existing.copyWith(
@@ -197,11 +204,8 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
         platform: _platform,
         platformDetail: _platformDetailController.text.trim(),
         status: _status,
-        coverUrl: _coverUrlController.text.trim().isEmpty
-            ? null
-            : _coverUrlController.text.trim(),
+        coverUrl: resolvedCover,
         playtimeMinutes: playtimeMinutes,
-        rating: _rating,
         notes: _notesController.text.trim(),
         tags: tags,
         updatedAt: now,
@@ -217,11 +221,8 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
         platform: _platform,
         platformDetail: _platformDetailController.text.trim(),
         status: _status,
-        coverUrl: _coverUrlController.text.trim().isEmpty
-            ? null
-            : _coverUrlController.text.trim(),
+        coverUrl: resolvedCover,
         playtimeMinutes: playtimeMinutes,
-        rating: _rating,
         notes: _notesController.text.trim(),
         tags: tags,
         addedAt: now,
@@ -379,6 +380,20 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
                 hintText: 'https://...',
                 prefixIcon: Icon(Icons.image_rounded),
               ),
+              validator: (value) {
+                final trimmed = value?.trim() ?? '';
+                if (trimmed.isEmpty) return null;
+                if (trimmed.length > 2048) {
+                  return 'Cover URL is too long.';
+                }
+                final uri = Uri.tryParse(trimmed);
+                if (uri == null ||
+                    (uri.scheme != 'https' && uri.scheme != 'http') ||
+                    uri.host.isEmpty) {
+                  return 'Enter a valid http:// or https:// image URL.';
+                }
+                return null;
+              },
             ),
             const SizedBox(height: 12),
             Row(
@@ -407,11 +422,6 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 12),
-            _RatingSelector(
-              rating: _rating,
-              onChanged: (value) => setState(() => _rating = value),
             ),
             const SizedBox(height: 12),
             TextFormField(
@@ -513,81 +523,6 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
   }
 }
 
-class _RatingSelector extends StatelessWidget {
-  const _RatingSelector({required this.rating, required this.onChanged});
-
-  final double? rating;
-  final ValueChanged<double?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = context.palette;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: palette.surfaceHigh.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.star_rounded, size: 18, color: palette.warning),
-          const SizedBox(width: 8),
-          Text(
-            'Rating',
-            style: context.texts.bodyMedium?.copyWith(
-              color: palette.textSecondary,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Row(
-              children: List.generate(5, (index) {
-                final value = index + 1;
-                final selected = rating != null && rating! >= value - 0.25;
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => onChanged(
-                    rating == value.toDouble() ? null : value.toDouble(),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 2,
-                      vertical: 4,
-                    ),
-                    child: Icon(
-                      selected
-                          ? Icons.star_rounded
-                          : Icons.star_outline_rounded,
-                      size: 24,
-                      color: selected ? palette.warning : palette.textMuted,
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ),
-          if (rating != null)
-            GestureDetector(
-              onTap: () => onChanged(null),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Text(
-                  'Clear',
-                  style: context.texts.labelSmall?.copyWith(
-                    color: palette.textMuted,
-                    fontSize: 10.5,
-                    letterSpacing: 0.2,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 class _AchievementDraftCard extends StatelessWidget {
   const _AchievementDraftCard({
     super.key,
@@ -614,32 +549,44 @@ class _AchievementDraftCard extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          GestureDetector(
-            onTap: onToggle,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8, right: 6),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: draft.unlocked ? palette.accentGradient : null,
-                  border: Border.all(
-                    color: draft.unlocked
-                        ? Colors.transparent
-                        : palette.borderStrong,
-                    width: 1.5,
+          Semantics(
+            button: true,
+            toggled: draft.unlocked,
+            label: draft.unlocked ? 'Mark achievement locked' : 'Mark achievement unlocked',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onToggle,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8, right: 4),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: draft.unlocked ? palette.accent : Colors.transparent,
+                        border: Border.all(
+                          color: draft.unlocked
+                              ? palette.accent
+                              : palette.borderStrong,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Icon(
+                        draft.unlocked
+                            ? Icons.check_rounded
+                            : Icons.lock_outline_rounded,
+                        size: draft.unlocked ? 15 : 13,
+                        color: draft.unlocked
+                            ? inkOn(palette.accent)
+                            : palette.textMuted,
+                      ),
+                    ),
                   ),
-                ),
-                child: Icon(
-                  draft.unlocked
-                      ? Icons.check_rounded
-                      : Icons.lock_outline_rounded,
-                  size: draft.unlocked ? 15 : 13,
-                  color: draft.unlocked
-                      ? inkOn(palette.accent)
-                      : palette.textMuted,
                 ),
               ),
             ),

@@ -38,7 +38,7 @@ void main() {
     await tester.pumpWidget(NoviumApp(store: store));
     await tester.pumpAndSettle();
 
-    expect(find.text('NOVIUM'), findsOneWidget);
+    expect(find.text('Novium'), findsOneWidget);
     expect(find.text('Your collection starts here'), findsOneWidget);
     expect(find.text('Load demo library'), findsOneWidget);
     expect(find.text('Google Drive sync'), findsOneWidget);
@@ -55,9 +55,17 @@ void main() {
     await tester.pumpWidget(NoviumApp(store: store));
     await tester.pumpAndSettle();
 
-    expect(find.text('NOVIUM'), findsOneWidget);
-    expect(find.textContaining('Achievement tracker'), findsOneWidget);
+    expect(find.text('Novium'), findsOneWidget);
+    expect(find.text('Overall completion'), findsOneWidget);
     expect(find.text('Continue playing'), findsOneWidget);
+
+    // Tapping Playtime stat opens per-game Library breakdown sheet.
+    await tester.tap(find.text('Playtime'));
+    await tester.pumpAndSettle();
+    expect(find.text('Library breakdown'), findsOneWidget);
+    expect(find.textContaining('of total'), findsWidgets);
+    await tester.tap(find.byTooltip('Close').first);
+    await tester.pumpAndSettle();
 
     // Go to Library via bottom navigation.
     await tester.tap(find.byKey(const ValueKey('nav-library')));
@@ -256,7 +264,7 @@ void main() {
 
     expect(store.driveConnected, isTrue);
     expect(store.settings.driveEmail, 'player@gmail.com');
-    expect(find.text('CONNECTED'), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
     expect(find.text('Sync now'), findsOneWidget);
     expect(find.text('Restore'), findsOneWidget);
 
@@ -289,7 +297,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('nav-account')));
         await tester.pumpAndSettle();
 
-        expect(find.text('CONNECTED'), findsOneWidget);
+        expect(find.text('Connected'), findsOneWidget);
         expect(find.text('player@gmail.com'), findsOneWidget);
         expect(find.text('Sync now'), findsOneWidget);
         expect(find.text('Restore'), findsOneWidget);

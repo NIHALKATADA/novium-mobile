@@ -31,49 +31,38 @@ class NoviumButton extends StatelessWidget {
     final enabled = onPressed != null && !loading;
 
     late final Color foreground;
-    late final Gradient? gradient;
     late final Color background;
     late final Border? border;
 
     switch (variant) {
       case NoviumButtonVariant.primary:
         foreground = inkOn(palette.accent);
-        gradient = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            palette.accent,
-            Color.lerp(palette.accent, palette.accent2, 0.55)!,
-          ],
-        );
         background = palette.accent;
         border = null;
       case NoviumButtonVariant.secondary:
         foreground = palette.textPrimary;
-        gradient = null;
-        background = palette.surfaceHigh.withValues(alpha: 0.85);
+        background = palette.surfaceHigh;
         border = Border.all(color: palette.borderStrong);
       case NoviumButtonVariant.ghost:
-        foreground = palette.accent;
-        gradient = null;
+        foreground = palette.textSecondary;
         background = Colors.transparent;
-        border = null;
+        border = Border.all(color: palette.border);
       case NoviumButtonVariant.danger:
         foreground = palette.danger;
-        gradient = null;
         background = palette.danger.withValues(alpha: 0.12);
         border = Border.all(color: palette.danger.withValues(alpha: 0.35));
     }
 
     final content = Container(
+      constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+      alignment: Alignment.center,
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 14 : 18,
-        vertical: compact ? 9 : 13,
+        horizontal: compact ? 13 : 16,
+        vertical: compact ? 8 : 11,
       ),
       decoration: BoxDecoration(
-        gradient: gradient,
-        color: gradient == null ? background : null,
-        borderRadius: BorderRadius.circular(compact ? 14 : 16),
+        color: background,
+        borderRadius: BorderRadius.circular(compact ? 9 : 10),
         border: border,
       ),
       child: Row(
@@ -82,25 +71,25 @@ class NoviumButton extends StatelessWidget {
         children: [
           if (loading)
             SizedBox(
-              width: 16,
-              height: 16,
+              width: 15,
+              height: 15,
               child: CircularProgressIndicator(
-                strokeWidth: 2.2,
+                strokeWidth: 2,
                 valueColor: AlwaysStoppedAnimation<Color>(foreground),
               ),
             )
           else if (icon != null)
-            Icon(icon, size: compact ? 16 : 18, color: foreground),
-          if (loading || icon != null) const SizedBox(width: 8),
+            Icon(icon, size: compact ? 15 : 17, color: foreground),
+          if (loading || icon != null) const SizedBox(width: 7),
           Flexible(
             child: Text(
               label,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
+                fontFamily: 'Inter',
                 color: foreground,
-                fontWeight: FontWeight.w700,
-                fontSize: compact ? 12.5 : 14,
-                letterSpacing: -0.1,
+                fontWeight: FontWeight.w600,
+                fontSize: compact ? 12.5 : 13.5,
               ),
             ),
           ),
@@ -112,10 +101,19 @@ class NoviumButton extends StatelessWidget {
       opacity: enabled || loading ? 1 : 0.45,
       child: content,
     );
-    if (!enabled) return wrapped;
+    if (!enabled) {
+      return Semantics(
+        button: true,
+        enabled: false,
+        label: loading ? '$label, loading' : label,
+        excludeSemantics: true,
+        child: wrapped,
+      );
+    }
     return PressableScale(
       onTap: onPressed,
-      scale: 0.97,
+      scale: 0.975,
+      borderRadius: BorderRadius.circular(compact ? 9 : 10),
       semanticsLabel: label,
       child: wrapped,
     );
@@ -128,8 +126,8 @@ class CircleIconButton extends StatelessWidget {
     required this.icon,
     this.onTap,
     this.tooltip,
-    this.size = 42,
-    this.iconSize = 20,
+    this.size = 38,
+    this.iconSize = 18,
     this.active = false,
     this.background,
   });
@@ -152,9 +150,9 @@ class CircleIconButton extends StatelessWidget {
         color:
             background ??
             (active
-                ? palette.accent.withValues(alpha: 0.2)
-                : palette.surfaceHigh.withValues(alpha: 0.8)),
-        shape: BoxShape.circle,
+                ? palette.accent.withValues(alpha: 0.16)
+                : palette.surfaceHigh),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: active
               ? palette.accent.withValues(alpha: 0.45)
@@ -167,9 +165,19 @@ class CircleIconButton extends StatelessWidget {
         color: active ? palette.accent : palette.textSecondary,
       ),
     );
+    final target = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      child: Center(widthFactor: 1, heightFactor: 1, child: button),
+    );
     final tappable = onTap == null
-        ? button
-        : PressableScale(onTap: onTap, scale: 0.9, child: button);
+        ? target
+        : PressableScale(
+            onTap: onTap,
+            scale: 0.92,
+            borderRadius: BorderRadius.circular(10),
+            semanticsLabel: tooltip,
+            child: target,
+          );
     if (tooltip == null) return tappable;
     return Tooltip(message: tooltip!, child: tappable);
   }
@@ -198,21 +206,15 @@ class GradientText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return ShaderMask(
-      blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => LinearGradient(
-        begin: begin,
-        end: end,
-        colors: colors ?? [palette.accent, palette.accent2],
-      ).createShader(Rect.fromLTWH(0, 0, bounds.width, bounds.height)),
-      child: Text(
-        text,
-        maxLines: maxLines,
-        overflow: overflow,
-        style:
-            style ??
-            context.texts.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
-      ),
+    return Text(
+      text,
+      maxLines: maxLines,
+      overflow: overflow,
+      style: (style ??
+              context.texts.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ))
+          ?.copyWith(color: colors?.first ?? palette.textPrimary),
     );
   }
 }

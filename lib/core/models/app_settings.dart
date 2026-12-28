@@ -2,7 +2,7 @@ import '../utils/json_utils.dart';
 
 class AppSettings {
   const AppSettings({
-    this.accentId = 'violet',
+    this.accentId = 'mono',
     this.oledBlack = true,
     this.libraryGridView = true,
     this.driveEmail,
@@ -81,8 +81,12 @@ class AppSettings {
   }
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final rawAccent = pickString(json, ['accentId', 'accent'], 'mono');
+    final accentId = rawAccent == 'violet'
+        ? 'mono'
+        : (rawAccent == 'cyan' ? 'steel' : rawAccent);
     return AppSettings(
-      accentId: pickString(json, ['accentId', 'accent'], 'violet'),
+      accentId: accentId,
       oledBlack: pickBool(json, ['oledBlack', 'oled_black'], true),
       libraryGridView: pickBool(json, [
         'libraryGridView',

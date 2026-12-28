@@ -71,17 +71,24 @@ class SteamService {
         statusCode: 404,
       );
     }
-    final player = Map<String, dynamic>.from(players.first as Map);
+    final firstPlayer = players.first;
+    if (firstPlayer is! Map) {
+      throw NoviumApiException(
+        'Steam returned an unexpected profile response.',
+      );
+    }
+    final player = Map<String, dynamic>.from(firstPlayer);
     final id = pickString(player, ['steamid'], steamId.trim());
+    final rawProfileUrl = pickString(player, ['profileurl']);
     return SteamProfile(
       steamId: id,
       personaName: pickString(player, ['personaname'], 'Steam player'),
-      avatarUrl: pickString(player, ['avatarfull', 'avatarmedium']).isEmpty
-          ? null
-          : pickString(player, ['avatarfull', 'avatarmedium']),
-      profileUrl: pickString(player, ['profileurl']).isEmpty
-          ? 'https://steamcommunity.com/profiles/$id'
-          : pickString(player, ['profileurl']),
+      avatarUrl: safeImageUrl(
+        pickString(player, ['avatarfull', 'avatarmedium']),
+      ),
+      profileUrl:
+          safeImageUrl(rawProfileUrl) ??
+          'https://steamcommunity.com/profiles/$id',
     );
   }
 
@@ -228,13 +235,10 @@ class SteamService {
           description: description,
           unlocked: achieved,
           unlockedAt: achieved && unlockTime > 0
-              ? DateTime.fromMillisecondsSinceEpoch(
-                  unlockTime * 1000,
-                  isUtc: true,
-                )
+              ? parseDate(unlockTime)
               : null,
           rarityPercent: percentages[apiName],
-          iconUrl: icon.isEmpty ? null : icon,
+          iconUrl: safeImageUrl(icon),
           hidden: hidden,
         ),
       );
@@ -306,7 +310,7 @@ class SteamService {
       );
     }
     try {
-      final decoded = jsonDecode(response.body);
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
       throw const FormatException();
     } catch (_) {

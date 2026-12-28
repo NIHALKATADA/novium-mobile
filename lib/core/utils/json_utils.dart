@@ -19,18 +19,32 @@ String pickString(
   return value.toString();
 }
 
+const double _maxSafeIntegerAsDouble = 9007199254740991.0;
+const int _maxDateMillis = 8640000000000000;
+
 int pickInt(Map<String, dynamic> map, List<String> keys, [int fallback = 0]) {
   final value = pickValue(map, keys);
   if (value is int) return value;
-  if (value is num) return value.round();
+  if (value is num) {
+    if (!value.isFinite || value.abs() > _maxSafeIntegerAsDouble) {
+      return fallback;
+    }
+    return value.round();
+  }
   if (value is String) return int.tryParse(value.trim()) ?? fallback;
   return fallback;
 }
 
 double? pickDouble(Map<String, dynamic> map, List<String> keys) {
   final value = pickValue(map, keys);
-  if (value is num) return value.toDouble();
-  if (value is String) return double.tryParse(value.trim());
+  if (value is num) {
+    final asDouble = value.toDouble();
+    return asDouble.isFinite ? asDouble : null;
+  }
+  if (value is String) {
+    final parsed = double.tryParse(value.trim());
+    return parsed != null && parsed.isFinite ? parsed : null;
+  }
   return null;
 }
 
@@ -54,11 +68,23 @@ DateTime? parseDate(Object? value) {
   if (value == null) return null;
   if (value is DateTime) return value;
   if (value is num) {
-    if (value <= 0) return null;
-    final millis = value > 100000000000
-        ? value.round()
-        : (value * 1000).round();
-    return DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+    if (!value.isFinite || value <= 0) return null;
+    final millisDouble = value > 1e11 ? value : value * 1000;
+    if (!millisDouble.isFinite ||
+        millisDouble > _maxDateMillis ||
+        millisDouble < -_maxDateMillis) {
+      return null;
+    }
+    try {
+      return DateTime.fromMillisecondsSinceEpoch(
+        millisDouble.round(),
+        isUtc: true,
+      );
+    } on ArgumentError {
+      return null;
+    } on UnsupportedError {
+      return null;
+    }
   }
   if (value is String) {
     final trimmed = value.trim();
@@ -72,7 +98,11 @@ DateTime? parseDate(Object? value) {
     final withZone = RegExp(r'([zZ]|[+-]\d\d:?\d\d)$').hasMatch(normalized)
         ? normalized
         : '${normalized}Z';
-    return DateTime.tryParse(withZone) ?? DateTime.tryParse(trimmed);
+    try {
+      return DateTime.tryParse(withZone) ?? DateTime.tryParse(trimmed);
+    } on FormatException {
+      return null;
+    }
   }
   return null;
 }
@@ -83,4 +113,50 @@ String normalizeTitleKey(String value) {
   final lower = value.toLowerCase();
   final cleaned = lower.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
   return cleaned;
+}
+
+const int maxImageUrlLength = 2048;
+const int maxImageDataUriLength = 96 * 1024;
+
+final RegExp _safeRasterDataUri = RegExp(
+  r'^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$',
+);
+
+/// Returns a sanitized image URL or `null` when [raw] is not an https URL.
+///
+/// Only https URLs without embedded credentials are allowed so snapshots
+/// cannot inject `file:`, `data:`, `javascript:` or cleartext `http:` fetches.
+String? safeImageUrl(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty || trimmed.length > maxImageUrlLength) return null;
+  if (RegExp(r'[\s\x00-\x1f\x7f]').hasMatch(trimmed)) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return null;
+  if (uri.scheme.toLowerCase() != 'https') return null;
+  if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+  return uri.toString();
+}
+
+/// Returns a validated raster `data:image/(jpeg|png|webp);base64,...` URI
+/// synced from desktop Novium, or `null` if invalid/oversized/non-raster.
+String? safeImageDataUri(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty || trimmed.length > maxImageDataUriLength) return null;
+  if (!trimmed.startsWith('data:image/')) return null;
+  if (!_safeRasterDataUri.hasMatch(trimmed)) return null;
+  return trimmed;
+}
+
+/// Accepts either an https cover URL or a validated raster data URI.
+String? safeCoverImageRef(String? raw) =>
+    safeImageUrl(raw) ?? safeImageDataUri(raw);
+
+/// Returns a non-empty trimmed id or falls back to [fallback].
+String pickId(
+  Map<String, dynamic> map,
+  List<String> keys,
+  String fallback,
+) {
+  final value = pickString(map, keys).trim();
+  return value.isEmpty ? fallback : value;
 }

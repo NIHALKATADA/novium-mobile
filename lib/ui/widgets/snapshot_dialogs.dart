@@ -16,6 +16,7 @@ Future<void> showExportSnapshotDialog(BuildContext context) async {
     builder: (dialogContext) {
       final palette = dialogContext.palette;
       return AlertDialog(
+        scrollable: true,
         title: Row(
           children: [
             Icon(Icons.data_object_rounded, color: palette.accent),
@@ -23,8 +24,8 @@ Future<void> showExportSnapshotDialog(BuildContext context) async {
             const Expanded(child: Text('Export snapshot')),
           ],
         ),
-        content: SizedBox(
-          width: 560,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -38,7 +39,10 @@ Future<void> showExportSnapshotDialog(BuildContext context) async {
               ),
               const SizedBox(height: 12),
               Container(
-                height: 300,
+                constraints: const BoxConstraints(
+                  minHeight: 140,
+                  maxHeight: 300,
+                ),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: palette.bg,
@@ -123,12 +127,19 @@ class _ImportSnapshotDialogState extends State<_ImportSnapshotDialog> {
   }
 
   Future<void> _paste() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    ClipboardData? data;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not read from the clipboard.');
+      }
+      return;
+    }
+    if (!mounted) return;
     final text = data?.text;
     if (text == null || text.trim().isEmpty) {
-      if (mounted) {
-        setState(() => _error = 'Your clipboard does not contain text.');
-      }
+      setState(() => _error = 'Your clipboard does not contain text.');
       return;
     }
     setState(() {
@@ -249,11 +260,14 @@ class _ImportSnapshotDialogState extends State<_ImportSnapshotDialog> {
                         ],
                       ),
                     ),
-                    Switch(
-                      value: _merge,
-                      onChanged: _busy
-                          ? null
-                          : (value) => setState(() => _merge = value),
+                    Semantics(
+                      label: 'Merge with my library',
+                      child: Switch(
+                        value: _merge,
+                        onChanged: _busy
+                            ? null
+                            : (value) => setState(() => _merge = value),
+                      ),
                     ),
                   ],
                 ),

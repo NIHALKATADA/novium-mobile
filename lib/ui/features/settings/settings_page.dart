@@ -59,32 +59,29 @@ class SettingsPage extends StatelessWidget {
           child: SafeArea(
             bottom: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 120),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const PageHeading(
-                    eyebrow: 'Preferences',
-                    title: 'Settings',
-                    subtitle: 'Make Novium yours',
-                  ),
-                  const SizedBox(height: 20),
+                  const PageHeading(title: 'Settings'),
+                  const SizedBox(height: 16),
                   const SectionHeader(title: 'Appearance'),
                   NoviumCard(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          'Accent palette',
+                          'Accent color',
                           style: context.texts.titleSmall?.copyWith(
-                            fontSize: 14,
+                            fontSize: 13,
+                            color: palette.textSecondary,
                           ),
                         ),
                         const SizedBox(height: 10),
                         Wrap(
-                          spacing: 9,
-                          runSpacing: 9,
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             for (final accent in noviumAccentPalettes)
                               _AccentChoice(
@@ -98,7 +95,7 @@ class SettingsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 14),
                         Divider(color: palette.border),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
                         Row(
                           children: [
                             Container(
@@ -106,12 +103,12 @@ class SettingsPage extends StatelessWidget {
                               height: 34,
                               decoration: BoxDecoration(
                                 color: palette.surfaceHigh,
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(9),
                                 border: Border.all(color: palette.border),
                               ),
                               child: Icon(
                                 Icons.contrast_rounded,
-                                size: 18,
+                                size: 17,
                                 color: palette.textSecondary,
                               ),
                             ),
@@ -126,9 +123,9 @@ class SettingsPage extends StatelessWidget {
                                       fontSize: 13.5,
                                     ),
                                   ),
-                                  const SizedBox(height: 2),
+                                  const SizedBox(height: 1),
                                   Text(
-                                    'True-black backgrounds for OLED displays',
+                                    'Pure #000000 canvas for AMOLED displays',
                                     style: context.texts.bodySmall?.copyWith(
                                       color: palette.textMuted,
                                       fontSize: 11.5,
@@ -137,26 +134,29 @@ class SettingsPage extends StatelessWidget {
                                 ],
                               ),
                             ),
-                            Switch(
-                              value: settings.oledBlack,
-                              onChanged: (value) {
-                                store.updateSettings(
-                                  settings.copyWith(oledBlack: value),
-                                );
-                              },
+                            Semantics(
+                              label: 'OLED black background',
+                              child: Switch(
+                                value: settings.oledBlack,
+                                onChanged: (value) {
+                                  store.updateSettings(
+                                    settings.copyWith(oledBlack: value),
+                                  );
+                                },
+                              ),
                             ),
                           ],
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   const SectionHeader(title: 'Cloud sync'),
                   const GoogleDrivePanel(),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   const SectionHeader(title: 'Data & snapshots'),
                   NoviumCard(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    padding: const EdgeInsets.symmetric(vertical: 2),
                     child: Column(
                       children: [
                         NoviumActionTile(
@@ -175,7 +175,7 @@ class SettingsPage extends StatelessWidget {
                         ),
                         Divider(color: palette.border, height: 1),
                         NoviumActionTile(
-                          icon: Icons.auto_awesome_rounded,
+                          icon: Icons.sports_esports_outlined,
                           title: 'Load demo library',
                           subtitle: 'Add a sample collection to explore the UI',
                           onTap: () async {
@@ -201,14 +201,14 @@ class SettingsPage extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   const SectionHeader(title: 'About'),
                   NoviumCard(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(14),
                     child: Row(
                       children: [
-                        const BrandMark(size: 42),
-                        const SizedBox(width: 13),
+                        const BrandMark(size: 38),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,20 +219,10 @@ class SettingsPage extends StatelessWidget {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Version 1.0.0 · Standalone companion to Novium for desktop',
+                                'Version 1.0.0 · Companion to Novium Desktop',
                                 style: context.texts.bodySmall?.copyWith(
                                   color: palette.textMuted,
                                   fontSize: 11.5,
-                                  height: 1.35,
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                'Your library stays on-device unless you choose to sync it to your own Google Drive.',
-                                style: context.texts.bodySmall?.copyWith(
-                                  color: palette.textSecondary,
-                                  fontSize: 11.5,
-                                  height: 1.35,
                                 ),
                               ),
                             ],
@@ -265,50 +255,67 @@ class _AccentChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return GestureDetector(
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${accent.name} accent color',
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected
-              ? accent.primary.withValues(alpha: 0.14)
-              : palette.surfaceHigh.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected
-                ? accent.primary.withValues(alpha: 0.65)
-                : palette.border,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 18,
-              height: 18,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: AnimatedContainer(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [accent.primary, accent.secondary],
+                color: selected
+                    ? accent.primary.withValues(alpha: 0.14)
+                    : palette.surfaceHigh,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: selected
+                      ? accent.primary.withValues(alpha: 0.65)
+                      : palette.border,
                 ),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accent.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    accent.name,
+                    style: context.texts.labelMedium?.copyWith(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? palette.textPrimary
+                          : palette.textSecondary,
+                    ),
+                  ),
+                  if (selected) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.check_rounded, size: 13, color: accent.primary),
+                  ],
+                ],
               ),
             ),
-            const SizedBox(width: 7),
-            Text(
-              accent.name,
-              style: context.texts.labelMedium?.copyWith(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: selected ? palette.textPrimary : palette.textSecondary,
-              ),
-            ),
-            if (selected) ...[
-              const SizedBox(width: 5),
-              Icon(Icons.check_rounded, size: 14, color: accent.primary),
-            ],
-          ],
+          ),
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class AccentPalette {
@@ -20,52 +21,59 @@ class AccentPalette {
 
 const List<AccentPalette> noviumAccentPalettes = [
   AccentPalette(
-    id: 'violet',
-    name: 'Violet',
-    primary: Color(0xFFBD93F9),
-    secondary: Color(0xFF8BE9FD),
-    tertiary: Color(0xFFFF79C6),
+    id: 'mono',
+    name: 'Silver',
+    primary: Color(0xFFF4F4F5),
+    secondary: Color(0xFFD4D4D8),
+    tertiary: Color(0xFF71717A),
   ),
   AccentPalette(
-    id: 'cyan',
-    name: 'Ocean',
-    primary: Color(0xFF67E8F9),
-    secondary: Color(0xFF818CF8),
-    tertiary: Color(0xFF34D399),
+    id: 'steel',
+    name: 'Steel',
+    primary: Color(0xFF60A5FA),
+    secondary: Color(0xFF93C5FD),
+    tertiary: Color(0xFF2563EB),
   ),
   AccentPalette(
     id: 'emerald',
     name: 'Emerald',
     primary: Color(0xFF34D399),
-    secondary: Color(0xFFA3E635),
-    tertiary: Color(0xFF22D3EE),
+    secondary: Color(0xFF6EE7B7),
+    tertiary: Color(0xFF059669),
   ),
   AccentPalette(
     id: 'sunset',
-    name: 'Sunset',
-    primary: Color(0xFFFB923C),
-    secondary: Color(0xFFF472B6),
-    tertiary: Color(0xFFFBBF24),
+    name: 'Amber',
+    primary: Color(0xFFF59E0B),
+    secondary: Color(0xFFFBBF24),
+    tertiary: Color(0xFFD97706),
   ),
   AccentPalette(
-    id: 'mono',
-    name: 'Mono',
-    primary: Color(0xFFE4E4E7),
-    secondary: Color(0xFFA1A1AA),
-    tertiary: Color(0xFF71717A),
+    id: 'crimson',
+    name: 'Crimson',
+    primary: Color(0xFFF87171),
+    secondary: Color(0xFFFCA5A5),
+    tertiary: Color(0xFFDC2626),
   ),
 ];
 
 AccentPalette accentPaletteById(String? id) {
+  final normalized = id == 'cyan' ? 'steel' : id;
   for (final palette in noviumAccentPalettes) {
-    if (palette.id == id) return palette;
+    if (palette.id == normalized) return palette;
   }
   return noviumAccentPalettes.first;
 }
 
+/// Picks dark or light foreground ink for [color] by maximizing WCAG contrast.
+/// The dark ink (#09090B) has luminance ~0.003, so it wins once the
+/// background luminance exceeds ~0.186 (covers silver, steel, emerald, amber, crimson).
 Color inkOn(Color color) {
-  return color.computeLuminance() > 0.52
-      ? const Color(0xFF090B12)
+  final luminance = color.computeLuminance();
+  final contrastWithDark = (luminance + 0.05) / (0.003 + 0.05);
+  final contrastWithLight = (1.0 + 0.05) / (luminance + 0.05);
+  return contrastWithDark >= contrastWithLight
+      ? const Color(0xFF09090B)
       : Colors.white;
 }
 
@@ -111,23 +119,23 @@ class NoviumPalette extends ThemeExtension<NoviumPalette> {
     required bool oledBlack,
   }) {
     return NoviumPalette(
-      bg: oledBlack ? const Color(0xFF03050A) : const Color(0xFF0A0D16),
-      bgAccent: oledBlack ? const Color(0xFF070B14) : const Color(0xFF0F1320),
-      surface: oledBlack ? const Color(0xFF0B0F19) : const Color(0xFF141927),
+      bg: oledBlack ? const Color(0xFF000000) : const Color(0xFF09090B),
+      bgAccent: oledBlack ? const Color(0xFF060607) : const Color(0xFF0E0E11),
+      surface: oledBlack ? const Color(0xFF0B0B0D) : const Color(0xFF131316),
       surfaceHigh: oledBlack
-          ? const Color(0xFF141A27)
-          : const Color(0xFF1C2234),
-      border: Colors.white.withValues(alpha: 0.075),
+          ? const Color(0xFF141417)
+          : const Color(0xFF1C1C20),
+      border: Colors.white.withValues(alpha: 0.08),
       borderStrong: Colors.white.withValues(alpha: 0.14),
-      textPrimary: const Color(0xFFF4F7FB),
-      textSecondary: const Color(0xFFB7C0D4),
-      textMuted: const Color(0xFF7D889F),
+      textPrimary: const Color(0xFFF4F4F5),
+      textSecondary: const Color(0xFFA1A1AA),
+      textMuted: const Color(0xFF8E8E98),
       accent: accent.primary,
       accent2: accent.secondary,
       accent3: accent.tertiary,
-      success: const Color(0xFF4ADE80),
-      warning: const Color(0xFFFBBF24),
-      danger: const Color(0xFFFB7185),
+      success: const Color(0xFF22C55E),
+      warning: const Color(0xFFF59E0B),
+      danger: const Color(0xFFEF4444),
       isOled: oledBlack,
     );
   }
@@ -139,11 +147,11 @@ class NoviumPalette extends ThemeExtension<NoviumPalette> {
   );
 
   LinearGradient get cardSheen => LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
     colors: [
-      Colors.white.withValues(alpha: 0.055),
-      Colors.white.withValues(alpha: 0.015),
+      Colors.white.withValues(alpha: 0.03),
+      Colors.transparent,
     ],
   );
 
@@ -216,22 +224,25 @@ ThemeData buildNoviumTheme({
 }) {
   final accent = accentPaletteById(accentId);
   final palette = NoviumPalette.forTheme(accent: accent, oledBlack: oledBlack);
+  const fontFamily = 'Inter';
+
   final base = ThemeData(
     brightness: Brightness.dark,
     useMaterial3: true,
+    fontFamily: fontFamily,
     scaffoldBackgroundColor: palette.bg,
     canvasColor: palette.bg,
     colorScheme: ColorScheme.dark(
       primary: palette.accent,
       onPrimary: inkOn(palette.accent),
       secondary: palette.accent2,
-      onSecondary: const Color(0xFF041016),
+      onSecondary: inkOn(palette.accent2),
       tertiary: palette.accent3,
-      onTertiary: const Color(0xFF190814),
+      onTertiary: inkOn(palette.accent3),
       surface: palette.surface,
       onSurface: palette.textPrimary,
       error: palette.danger,
-      onError: const Color(0xFF22060B),
+      onError: Colors.white,
       outline: palette.borderStrong,
       outlineVariant: palette.border,
       surfaceContainerHighest: palette.surfaceHigh,
@@ -240,102 +251,126 @@ ThemeData buildNoviumTheme({
       surfaceContainerLow: palette.bgAccent,
       surfaceContainerLowest: palette.bg,
     ),
-    splashFactory: InkSparkle.splashFactory,
+    splashFactory: InkRipple.splashFactory,
     highlightColor: Colors.white.withValues(alpha: 0.04),
     hoverColor: Colors.white.withValues(alpha: 0.05),
-    fontFamily: null,
   );
 
-  final textTheme = base.textTheme.copyWith(
-    displayLarge: base.textTheme.displayLarge?.copyWith(
-      fontSize: 38,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -1.4,
-      height: 1.05,
-      color: palette.textPrimary,
-    ),
-    displayMedium: base.textTheme.displayMedium?.copyWith(
-      fontSize: 32,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -1.1,
-      height: 1.08,
-      color: palette.textPrimary,
-    ),
-    headlineLarge: base.textTheme.headlineLarge?.copyWith(
-      fontSize: 28,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -0.9,
-      height: 1.12,
-      color: palette.textPrimary,
-    ),
-    headlineMedium: base.textTheme.headlineMedium?.copyWith(
-      fontSize: 23,
-      fontWeight: FontWeight.w800,
-      letterSpacing: -0.6,
-      height: 1.15,
-      color: palette.textPrimary,
-    ),
-    headlineSmall: base.textTheme.headlineSmall?.copyWith(
-      fontSize: 20,
-      fontWeight: FontWeight.w700,
-      letterSpacing: -0.4,
-      color: palette.textPrimary,
-    ),
-    titleLarge: base.textTheme.titleLarge?.copyWith(
-      fontSize: 18,
-      fontWeight: FontWeight.w700,
-      letterSpacing: -0.25,
-      color: palette.textPrimary,
-    ),
-    titleMedium: base.textTheme.titleMedium?.copyWith(
-      fontSize: 15.5,
-      fontWeight: FontWeight.w700,
-      letterSpacing: -0.1,
-      color: palette.textPrimary,
-    ),
-    titleSmall: base.textTheme.titleSmall?.copyWith(
-      fontSize: 13.5,
-      fontWeight: FontWeight.w600,
-      color: palette.textPrimary,
-    ),
-    bodyLarge: base.textTheme.bodyLarge?.copyWith(
-      fontSize: 15,
-      fontWeight: FontWeight.w500,
-      height: 1.45,
-      color: palette.textPrimary,
-    ),
-    bodyMedium: base.textTheme.bodyMedium?.copyWith(
-      fontSize: 14,
-      fontWeight: FontWeight.w500,
-      height: 1.4,
-      color: palette.textSecondary,
-    ),
-    bodySmall: base.textTheme.bodySmall?.copyWith(
-      fontSize: 12.5,
-      fontWeight: FontWeight.w500,
-      height: 1.35,
-      color: palette.textMuted,
-    ),
-    labelLarge: base.textTheme.labelLarge?.copyWith(
-      fontSize: 14,
-      fontWeight: FontWeight.w700,
-      letterSpacing: -0.1,
-    ),
-    labelMedium: base.textTheme.labelMedium?.copyWith(
-      fontSize: 12,
-      fontWeight: FontWeight.w600,
-      letterSpacing: 0.1,
-    ),
-    labelSmall: base.textTheme.labelSmall?.copyWith(
-      fontSize: 10.5,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 1.15,
-    ),
-  );
+  final textTheme = base.textTheme
+      .apply(
+        fontFamily: fontFamily,
+        bodyColor: palette.textPrimary,
+        displayColor: palette.textPrimary,
+      )
+      .copyWith(
+        displayLarge: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 34,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.7,
+          height: 1.08,
+        ).copyWith(color: palette.textPrimary),
+        displayMedium: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 28,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.55,
+          height: 1.1,
+        ).copyWith(color: palette.textPrimary),
+        headlineLarge: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 24,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.45,
+          height: 1.16,
+        ).copyWith(color: palette.textPrimary),
+        headlineMedium: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.3,
+          height: 1.2,
+        ).copyWith(color: palette.textPrimary),
+        headlineSmall: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+        ).copyWith(color: palette.textPrimary),
+        titleLarge: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+        ).copyWith(color: palette.textPrimary),
+        titleMedium: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 14.5,
+          fontWeight: FontWeight.w600,
+        ).copyWith(color: palette.textPrimary),
+        titleSmall: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ).copyWith(color: palette.textPrimary),
+        bodyLarge: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 14.5,
+          fontWeight: FontWeight.w400,
+          height: 1.45,
+        ).copyWith(color: palette.textPrimary),
+        bodyMedium: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w400,
+          height: 1.4,
+        ).copyWith(color: palette.textSecondary),
+        bodySmall: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 12,
+          fontWeight: FontWeight.w400,
+          height: 1.35,
+        ).copyWith(color: palette.textMuted),
+        labelLarge: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+        ),
+        labelMedium: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+        labelSmall: const TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w500,
+        ),
+      );
 
   return base.copyWith(
     textTheme: textTheme,
     extensions: [palette],
+    appBarTheme: AppBarTheme(
+      backgroundColor: palette.bg,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      foregroundColor: palette.textPrimary,
+      iconTheme: IconThemeData(color: palette.textPrimary),
+      titleTextStyle: textTheme.titleLarge,
+      systemOverlayStyle: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: palette.bg,
+      ),
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: palette.surfaceHigh,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.borderStrong),
+      ),
+      textStyle: textTheme.bodySmall?.copyWith(color: palette.textPrimary),
+    ),
+    focusColor: palette.accent.withValues(alpha: 0.28),
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
         TargetPlatform.android: NoviumPageTransitionsBuilder(),
@@ -348,46 +383,51 @@ ThemeData buildNoviumTheme({
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: palette.surfaceHigh.withValues(alpha: 0.72),
+      fillColor: palette.surface,
+      isDense: true,
       hintStyle: TextStyle(
+        fontFamily: fontFamily,
         color: palette.textMuted,
-        fontWeight: FontWeight.w500,
+        fontWeight: FontWeight.w400,
+        fontSize: 13.5,
       ),
-      labelStyle: TextStyle(color: palette.textSecondary),
+      labelStyle: TextStyle(
+        fontFamily: fontFamily,
+        color: palette.textSecondary,
+        fontSize: 13,
+      ),
       floatingLabelStyle: TextStyle(
+        fontFamily: fontFamily,
         color: palette.accent,
         fontWeight: FontWeight.w600,
       ),
       prefixIconColor: palette.textMuted,
       suffixIconColor: palette.textMuted,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(11),
         borderSide: BorderSide(color: palette.border),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(11),
         borderSide: BorderSide(color: palette.border),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(
-          color: palette.accent.withValues(alpha: 0.85),
-          width: 1.4,
-        ),
+        borderRadius: BorderRadius.circular(11),
+        borderSide: BorderSide(color: palette.accent, width: 1.2),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(11),
         borderSide: BorderSide(color: palette.danger.withValues(alpha: 0.75)),
       ),
       focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: palette.danger, width: 1.4),
+        borderRadius: BorderRadius.circular(11),
+        borderSide: BorderSide(color: palette.danger, width: 1.2),
       ),
     ),
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: palette.accent,
-      selectionColor: palette.accent.withValues(alpha: 0.35),
+      selectionColor: palette.accent.withValues(alpha: 0.3),
       selectionHandleColor: palette.accent,
     ),
     snackBarTheme: SnackBarThemeData(
@@ -396,13 +436,14 @@ ThemeData buildNoviumTheme({
       elevation: 0,
       insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: palette.borderStrong),
       ),
       contentTextStyle: TextStyle(
+        fontFamily: fontFamily,
         color: palette.textPrimary,
-        fontWeight: FontWeight.w600,
-        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+        fontSize: 13,
       ),
       actionTextColor: palette.accent,
     ),
@@ -411,7 +452,7 @@ ThemeData buildNoviumTheme({
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: palette.borderStrong),
       ),
       titleTextStyle: textTheme.headlineSmall,
@@ -423,15 +464,15 @@ ThemeData buildNoviumTheme({
       surfaceTintColor: Colors.transparent,
       showDragHandle: false,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: palette.surfaceHigh,
       surfaceTintColor: Colors.transparent,
-      elevation: 12,
+      elevation: 10,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: palette.borderStrong),
       ),
       textStyle: textTheme.bodyMedium?.copyWith(color: palette.textPrimary),
@@ -441,13 +482,13 @@ ThemeData buildNoviumTheme({
       thickness: 1,
       space: 1,
     ),
-    iconTheme: IconThemeData(color: palette.textSecondary, size: 22),
+    iconTheme: IconThemeData(color: palette.textSecondary, size: 20),
     chipTheme: base.chipTheme.copyWith(
-      backgroundColor: palette.surfaceHigh.withValues(alpha: 0.7),
-      selectedColor: palette.accent.withValues(alpha: 0.2),
-      disabledColor: palette.surfaceHigh.withValues(alpha: 0.35),
+      backgroundColor: palette.surface,
+      selectedColor: palette.accent.withValues(alpha: 0.16),
+      disabledColor: palette.surface.withValues(alpha: 0.4),
       side: BorderSide(color: palette.border),
-      shape: const StadiumBorder(),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
       labelStyle: textTheme.labelMedium?.copyWith(color: palette.textSecondary),
       secondaryLabelStyle: textTheme.labelMedium?.copyWith(
         color: palette.textPrimary,
@@ -457,26 +498,38 @@ ThemeData buildNoviumTheme({
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: palette.accent,
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        textStyle: const TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w600,
+          fontSize: 13,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: palette.accent,
         foregroundColor: inkOn(palette.accent),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        textStyle: const TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w600,
+          fontSize: 13.5,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: palette.textPrimary,
         side: BorderSide(color: palette.borderStrong),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        textStyle: const TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w600,
+          fontSize: 13.5,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     ),
     switchTheme: SwitchThemeData(
@@ -517,7 +570,7 @@ class NoviumPageTransitionsBuilder extends PageTransitionsBuilder {
       opacity: curved,
       child: SlideTransition(
         position: Tween<Offset>(
-          begin: const Offset(0, 0.045),
+          begin: const Offset(0, 0.03),
           end: Offset.zero,
         ).animate(curved),
         child: child,

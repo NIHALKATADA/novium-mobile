@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -87,6 +88,7 @@ class GoogleDriveService {
 
   static const String scope = 'https://www.googleapis.com/auth/drive.appdata';
   static const String fileName = 'novium-sync.json';
+  static const int maxSnapshotBytes = 16 * 1024 * 1024;
   static const String _driveApi = 'https://www.googleapis.com/drive/v3/files';
   static const String _uploadApi =
       'https://www.googleapis.com/upload/drive/v3/files';
@@ -165,10 +167,17 @@ class GoogleDriveService {
     if (accountProvider != null || authHeadersProvider != null) return;
     try {
       await _signIn.disconnect();
+      return;
     } catch (_) {
-      try {
-        await _signIn.signOut();
-      } catch (_) {}
+      // Fall back to a local sign-out so the device no longer reconnects
+      // automatically; surface an error if Google could not be reached at all.
+    }
+    try {
+      await _signIn.signOut();
+    } catch (_) {
+      throw DriveSyncException(
+        'Could not disconnect Google Drive. Check your connection and try again.',
+      );
     }
   }
 
@@ -178,6 +187,12 @@ class GoogleDriveService {
     String serverClientId = '',
     bool interactive = true,
   }) async {
+    final payloadBytes = utf8.encode(json);
+    if (payloadBytes.length > maxSnapshotBytes) {
+      throw DriveSyncException(
+        'This snapshot is too large to upload safely (limit ${maxSnapshotBytes ~/ (1024 * 1024)} MB).',
+      );
+    }
     final headers = await _headers(
       clientId: clientId,
       serverClientId: serverClientId,
@@ -196,7 +211,7 @@ class GoogleDriveService {
             '$_uploadApi/${existing.id}?uploadType=media&fields=id,name,modifiedTime,size',
           ),
           headers: uploadHeaders,
-          body: utf8.encode(json),
+          body: payloadBytes,
         ),
       );
     } else {
@@ -219,15 +234,27 @@ class GoogleDriveService {
       if (fileId.isEmpty) {
         throw DriveSyncException('Google Drive did not return a file id.');
       }
-      response = await _request(
-        () => _client.patch(
-          Uri.parse(
-            '$_uploadApi/$fileId?uploadType=media&fields=id,name,modifiedTime,size',
+      try {
+        response = await _request(
+          () => _client.patch(
+            Uri.parse(
+              '$_uploadApi/$fileId?uploadType=media&fields=id,name,modifiedTime,size',
+            ),
+            headers: uploadHeaders,
+            body: payloadBytes,
           ),
-          headers: uploadHeaders,
-          body: utf8.encode(json),
-        ),
-      );
+        );
+        _ensureOk(response, action: 'upload your snapshot');
+      } catch (_) {
+        // Do not leave an empty/partial sync file behind if the content
+        // upload fails right after creating the metadata entry.
+        try {
+          await _client
+              .delete(Uri.parse('$_driveApi/$fileId'), headers: headers)
+              .timeout(const Duration(seconds: 15));
+        } catch (_) {}
+        rethrow;
+      }
     }
     _ensureOk(response, action: 'upload your snapshot');
     final updated = _decodeMap(response.body);
@@ -249,14 +276,10 @@ class GoogleDriveService {
     );
     final existing = await _findSyncFile(headers);
     if (existing == null) return null;
-    final rawSize = existing.raw['size'];
-    final size = rawSize is num
-        ? rawSize.toInt()
-        : int.tryParse(rawSize?.toString() ?? '');
     return DriveFileMetadata(
       fileId: existing.id,
       modifiedTime: parseDate(pickValue(existing.raw, ['modifiedTime'])),
-      size: size,
+      size: _sizeOf(existing.raw),
     );
   }
 
@@ -272,18 +295,91 @@ class GoogleDriveService {
     );
     final existing = await _findSyncFile(headers);
     if (existing == null) return null;
-    final response = await _request(
-      () => _client.get(
-        Uri.parse('$_driveApi/${existing.id}?alt=media'),
-        headers: headers,
-      ),
+    final size = _sizeOf(existing.raw);
+    if (size != null && size > maxSnapshotBytes) {
+      throw DriveSyncException(
+        'The Google Drive snapshot is too large to download safely (limit ${maxSnapshotBytes ~/ (1024 * 1024)} MB).',
+      );
+    }
+    if (size == 0) return null;
+    final bytes = await _downloadLimitedBytes(
+      Uri.parse('$_driveApi/${existing.id}?alt=media'),
+      headers,
     );
-    _ensureOk(response, action: 'download your snapshot');
+    String json;
+    try {
+      json = utf8.decode(bytes);
+    } on FormatException {
+      throw DriveSyncException(
+        'The Google Drive snapshot is not valid UTF-8 text.',
+      );
+    }
     return DriveRemoteSnapshot(
-      json: utf8.decode(response.bodyBytes),
+      json: json,
       fileId: existing.id,
       modifiedTime: parseDate(pickValue(existing.raw, ['modifiedTime'])),
     );
+  }
+
+  Future<List<int>> _downloadLimitedBytes(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    final request = http.Request('GET', uri)..headers.addAll(headers);
+    try {
+      final response = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final sub = response.stream.listen((_) {}, onError: (_) {});
+        await sub.cancel();
+        _throwForStatus(response.statusCode, action: 'download your snapshot');
+      }
+      final declaredLength = response.contentLength;
+      if (declaredLength != null && declaredLength > maxSnapshotBytes) {
+        final sub = response.stream.listen((_) {}, onError: (_) {});
+        await sub.cancel();
+        throw DriveSyncException(
+          'The Google Drive snapshot is too large to download safely (limit ${maxSnapshotBytes ~/ (1024 * 1024)} MB).',
+        );
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 30),
+      )) {
+        if (builder.length + chunk.length > maxSnapshotBytes) {
+          throw DriveSyncException(
+            'The Google Drive snapshot is too large to download safely (limit ${maxSnapshotBytes ~/ (1024 * 1024)} MB).',
+          );
+        }
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    } on TimeoutException {
+      throw DriveSyncException(
+        'Google Drive took too long to respond. Check your connection.',
+      );
+    } on http.ClientException {
+      throw DriveSyncException(
+        'Could not reach Google Drive. Check your internet connection.',
+      );
+    } on DriveSyncException {
+      rethrow;
+    } catch (_) {
+      throw DriveSyncException(
+        'Could not reach Google Drive. Check your internet connection.',
+      );
+    }
+  }
+
+  int? _sizeOf(Map<String, dynamic> map) {
+    final rawSize = map['size'];
+    if (rawSize is num) {
+      if (!rawSize.isFinite || rawSize < 0) return null;
+      return rawSize.toInt();
+    }
+    final parsed = int.tryParse(rawSize?.toString() ?? '');
+    return parsed == null || parsed < 0 ? null : parsed;
   }
 
   Future<_DriveFile?> _findSyncFile(Map<String, String> headers) async {
@@ -292,6 +388,7 @@ class GoogleDriveService {
         'spaces': 'appDataFolder',
         'q': "name = '$fileName' and trashed = false",
         'fields': 'files(id,name,modifiedTime,size)',
+        'orderBy': 'modifiedTime desc',
         'pageSize': '10',
       },
     );
@@ -300,12 +397,59 @@ class GoogleDriveService {
     final decoded = _decodeMap(response.body);
     final files = decoded['files'];
     if (files is! List || files.isEmpty) return null;
-    final first = files.first;
-    if (first is! Map) return null;
-    final map = Map<String, dynamic>.from(first);
-    final id = pickString(map, ['id']);
-    if (id.isEmpty) return null;
-    return _DriveFile(id, map);
+    final candidates = <Map<String, dynamic>>[];
+    for (final raw in files) {
+      if (raw is! Map) continue;
+      final map = Map<String, dynamic>.from(raw);
+      if (pickString(map, ['id']).trim().isEmpty) continue;
+      candidates.add(map);
+    }
+    if (candidates.isEmpty) return null;
+    // Prefer the newest file even if the server ignores orderBy.
+    candidates.sort((a, b) {
+      final dateA = parseDate(pickValue(a, ['modifiedTime']));
+      final dateB = parseDate(pickValue(b, ['modifiedTime']));
+      if (dateA == null && dateB == null) return 0;
+      if (dateA == null) return 1;
+      if (dateB == null) return -1;
+      return dateB.compareTo(dateA);
+    });
+    final map = candidates.first;
+    return _DriveFile(pickString(map, ['id']).trim(), map);
+  }
+
+  Future<void> _ensureInitialized({
+    required String clientId,
+    required String serverClientId,
+  }) async {
+    final resolvedClient = _resolveClientId(clientId);
+    final resolvedServer = _resolveServerClientId(serverClientId);
+    if (resolvedClient.isEmpty && resolvedServer.isEmpty) {
+      throw DriveNotConfiguredException(
+        'Google Drive sign-in is not configured in this build yet.',
+      );
+    }
+    final initKey = '$resolvedClient|$resolvedServer';
+    if (_initKey != null && _initKey != initKey) {
+      throw DriveSyncException(
+        'Google Sign-In client configuration changed. Restart Novium to apply the updated OAuth client IDs.',
+        statusCode: 0,
+      );
+    }
+    if (_initKey == null) {
+      try {
+        await _signIn.initialize(
+          clientId: resolvedClient.isEmpty ? null : resolvedClient,
+          serverClientId: resolvedServer.isEmpty ? null : resolvedServer,
+        );
+        _initKey = initKey;
+      } catch (error) {
+        throw DriveSyncException(
+          'Google Sign-In could not start on this platform. Check the OAuth client configuration.',
+          statusCode: 0,
+        );
+      }
+    }
   }
 
   Future<Map<String, String>> _headers({
@@ -320,15 +464,40 @@ class GoogleDriveService {
         throw DriveSyncException(_describeError(error));
       }
     }
+    await _ensureInitialized(
+      clientId: clientId,
+      serverClientId: serverClientId,
+    );
+    // First try a completely silent Play Services / platform OAuth token fetch
+    // without triggering Credential Manager / One Tap sign-in UI on app open.
+    try {
+      final silentClient =
+          _account?.authorizationClient ?? _signIn.authorizationClient;
+      final silentHeaders = await silentClient.authorizationHeaders(
+        const [scope],
+        promptIfNecessary: false,
+      );
+      if (silentHeaders != null) return silentHeaders;
+    } on GoogleSignInException {
+      // Fall through to interactive auth when permitted.
+    } catch (_) {
+      // Fall through to interactive auth when permitted.
+    }
+    if (!interactive) {
+      throw DriveSyncException(
+        'Google Drive session needs reconnect.',
+        statusCode: 401,
+      );
+    }
     final account = await _ensureAccount(
       clientId: clientId,
       serverClientId: serverClientId,
-      interactive: interactive,
+      interactive: true,
     );
     try {
       final headers = await account.authorizationClient.authorizationHeaders(
         const [scope],
-        promptIfNecessary: interactive,
+        promptIfNecessary: true,
       );
       if (headers != null) return headers;
       throw DriveSyncException(
@@ -344,28 +513,13 @@ class GoogleDriveService {
     required String serverClientId,
     required bool interactive,
   }) async {
+    await _ensureInitialized(
+      clientId: clientId,
+      serverClientId: serverClientId,
+    );
     if (_account != null) return _account!;
-    final resolvedClient = _resolveClientId(clientId);
-    final resolvedServer = _resolveServerClientId(serverClientId);
-    if (resolvedClient.isEmpty && resolvedServer.isEmpty) {
-      throw DriveNotConfiguredException(
-        'Google Drive sign-in is not configured in this build yet.',
-      );
-    }
-    final initKey = '$resolvedClient|$resolvedServer';
-    if (_initKey != initKey) {
-      try {
-        await _signIn.initialize(
-          clientId: resolvedClient.isEmpty ? null : resolvedClient,
-          serverClientId: resolvedServer.isEmpty ? null : resolvedServer,
-        );
-        _initKey = initKey;
-      } catch (error) {
-        throw DriveSyncException(
-          'Google Sign-In could not start on this platform. Check the OAuth client configuration.',
-          statusCode: 0,
-        );
-      }
+    if (!interactive) {
+      throw DriveSyncException('Connect Google Drive first.', statusCode: 401);
     }
     try {
       final lightweight = _signIn.attemptLightweightAuthentication();
@@ -377,10 +531,7 @@ class GoogleDriveService {
         }
       }
     } catch (_) {
-      // Fall through to interactive sign-in or a clear error.
-    }
-    if (!interactive) {
-      throw DriveSyncException('Connect Google Drive first.', statusCode: 401);
+      // Fall through to interactive sign-in.
     }
     if (!_signIn.supportsAuthenticate()) {
       throw DriveSyncException(
@@ -442,21 +593,26 @@ class GoogleDriveService {
 
   void _ensureOk(http.Response response, {required String action}) {
     if (response.statusCode >= 200 && response.statusCode < 300) return;
-    if (response.statusCode == 401) {
+    _throwForStatus(response.statusCode, action: action);
+  }
+
+  Never _throwForStatus(int statusCode, {required String action}) {
+    if (statusCode == 401) {
+      _account = null;
       throw DriveSyncException(
         'Google Drive session expired. Reconnect your Google account and try again.',
         statusCode: 401,
       );
     }
-    if (response.statusCode == 403) {
+    if (statusCode == 403) {
       throw DriveSyncException(
         'Google Drive denied access. Make sure Drive access is enabled for Novium.',
         statusCode: 403,
       );
     }
     throw DriveSyncException(
-      'Could not $action (HTTP ${response.statusCode}).',
-      statusCode: response.statusCode,
+      'Could not $action (HTTP $statusCode).',
+      statusCode: statusCode,
     );
   }
 

@@ -11,11 +11,6 @@ import '../../widgets/page_heading.dart';
 import '../../widgets/snapshot_dialogs.dart';
 import '../cloud/google_drive_panel.dart';
 
-/// Account tab: a single Google sign-in that syncs the whole library.
-///
-/// Platform names are game tags rather than separate logins; PC/console
-/// libraries arrive through the Google Drive snapshot from desktop Novium
-/// and manual/mobile entries are added on-device.
 class AccountPage extends StatelessWidget {
   const AccountPage({super.key});
 
@@ -33,26 +28,22 @@ class AccountPage extends StatelessWidget {
           child: SafeArea(
             bottom: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 120),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const PageHeading(
-                    eyebrow: 'Sync',
                     title: 'Account',
                     subtitle: 'One Google sign-in syncs every platform',
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   const GoogleDrivePanel(
                     variant: GoogleDrivePanelVariant.account,
                   ),
-                  const SizedBox(height: 24),
-                  const SectionHeader(
-                    title: 'One login, every platform',
-                    subtitle: 'Platforms are tags on your games',
-                  ),
+                  const SizedBox(height: 20),
+                  const SectionHeader(title: 'One login, every platform'),
                   const _PlatformSyncCard(),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   SectionHeader(
                     title: 'On this device',
                     subtitle: store.totalGames == 0
@@ -60,23 +51,23 @@ class AccountPage extends StatelessWidget {
                         : '${store.totalGames} game${store.totalGames == 1 ? '' : 's'} in your local library',
                   ),
                   _LocalLibraryCard(store: store),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(
                         Icons.shield_outlined,
-                        size: 16,
+                        size: 15,
                         color: palette.textMuted,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'No platform logins, API keys or passwords are needed on this phone. Novium signs in with Google once and keeps backups in its private Drive app folder (drive.appdata).',
+                          'No platform logins, API keys or passwords are needed on this phone. Snapshots stay private in Google Drive (drive.appdata).',
                           style: context.texts.bodySmall?.copyWith(
                             color: palette.textMuted,
                             fontSize: 11.5,
-                            height: 1.45,
+                            height: 1.4,
                           ),
                         ),
                       ),
@@ -110,21 +101,21 @@ class _PlatformSyncCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return NoviumCard(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 7,
+            runSpacing: 7,
             children: [
               for (final platform in _platformTags)
                 _PlatformTag(platform: platform),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Text(
-            'These are game tags, not separate logins. Your Steam, Epic, PlayStation, Xbox and RetroAchievements libraries come from your desktop Novium snapshot in Google Drive — and you can add mobile, emulator or any other game manually.',
+            'Your Steam, Epic, PlayStation, Xbox and RetroAchievements libraries sync from desktop Novium via Google Drive, and you can add mobile or manual games directly.',
             style: context.texts.bodySmall?.copyWith(
               color: palette.textSecondary,
               fontSize: 12,
@@ -146,24 +137,27 @@ class _PlatformTag extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
-        color: platform.color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: platform.color.withValues(alpha: 0.24)),
+        color: palette.surfaceHigh,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: palette.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(platform.icon, size: 13, color: platform.color),
+          Icon(platform.icon, size: 12.5, color: platform.color),
           const SizedBox(width: 5),
-          Text(
-            platform.label,
-            style: context.texts.labelSmall?.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.1,
-              color: palette.textSecondary,
+          Flexible(
+            child: Text(
+              platform.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.texts.labelSmall?.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: palette.textSecondary,
+              ),
             ),
           ),
         ],
@@ -181,11 +175,11 @@ class _LocalLibraryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     return NoviumCard(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               children: [
                 Expanded(
@@ -247,8 +241,9 @@ class _LibraryStat extends StatelessWidget {
           child: Text(
             value,
             style: context.texts.titleLarge?.copyWith(
-              fontSize: 21,
-              fontWeight: FontWeight.w800,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ),
@@ -257,9 +252,8 @@ class _LibraryStat extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: context.texts.labelSmall?.copyWith(
-            fontSize: 10,
-            letterSpacing: 0.4,
+          style: context.texts.bodySmall?.copyWith(
+            fontSize: 10.5,
             color: palette.textMuted,
           ),
         ),
@@ -275,6 +269,6 @@ class _StatDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(width: 1, height: 30, color: color);
+    return Container(width: 1, height: 26, color: color);
   }
 }

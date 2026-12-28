@@ -5,7 +5,8 @@ enum AccountProvider {
   retroAchievements('retroachievements', 'RetroAchievements', true),
   epic('epic', 'Epic Games', false),
   playStation('playstation', 'PlayStation', false),
-  xbox('xbox', 'Xbox', false);
+  xbox('xbox', 'Xbox', false),
+  unknown('unknown', 'Other', false);
 
   const AccountProvider(this.id, this.label, this.supportsLiveSync);
 
@@ -24,7 +25,8 @@ enum AccountProvider {
     }
     if (normalized.contains('epic')) return AccountProvider.epic;
     if (normalized.contains('xbox')) return AccountProvider.xbox;
-    return AccountProvider.steam;
+    if (normalized.contains('steam')) return AccountProvider.steam;
+    return AccountProvider.unknown;
   }
 }
 
@@ -126,12 +128,11 @@ class Account {
     };
   }
 
+  /// Parses a locally stored account (including its API credential).
   factory Account.fromJson(Map<String, dynamic> json) {
+    final fallbackId = 'acc_${DateTime.now().microsecondsSinceEpoch}';
     return Account(
-      id: pickString(json, [
-        'id',
-        'ID',
-      ], 'acc_${DateTime.now().microsecondsSinceEpoch}'),
+      id: pickId(json, ['id', 'ID'], fallbackId),
       provider: AccountProvider.fromId(
         pickString(json, ['provider', 'platform', 'type']),
       ),
@@ -155,6 +156,12 @@ class Account {
       ]),
       autoSync: pickBool(json, ['autoSync', 'auto_sync'], true),
     );
+  }
+
+  /// Parses an account from an untrusted snapshot. Credentials embedded in a
+  /// snapshot are always ignored; local device credentials are never replaced.
+  factory Account.fromSnapshotJson(Map<String, dynamic> json) {
+    return Account.fromJson(json).copyWith(credential: '');
   }
 
   static const Object _unset = Object();

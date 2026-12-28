@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:novium_mobile/core/models/account.dart';
+import 'package:novium_mobile/core/models/app_settings.dart';
 import 'package:novium_mobile/core/models/game.dart';
 import 'package:novium_mobile/core/services/google_drive_service.dart';
 import 'package:novium_mobile/core/services/key_value_store.dart';
@@ -644,4 +645,146 @@ void main() {
     expect(store.gameById('g1')!.playtimeMinutes, 1440);
     expect(store.totalPlaytimeMinutes, 1440);
   });
+
+  test('snapshot merge prunes blacklisted desktop games and upgrades Steam header cover', () async {
+    final store = AppStore(
+      storage: MemoryKeyValueStore(),
+      steam: SteamService(client: _steamMock()),
+    );
+    await store.init();
+    await store.addGame(
+      Game(
+        id: 'desktop_spider_man',
+        title: 'Spider-Man',
+        platform: GamePlatform.steam,
+        coverUrl: 'https://cdn.akamai.steamstatic.com/steam/apps/1817070/header.jpg',
+        addedAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    await store.addGame(
+      Game(
+        id: 'desktop_blacklisted_app',
+        title: 'Wallpaper Engine',
+        platform: GamePlatform.steam,
+        addedAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    await store.addGame(
+      Game(
+        id: 'manual_mobile_game',
+        title: 'Balatro Mobile',
+        platform: GamePlatform.android,
+        addedAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+
+    final snapshotJson = jsonEncode({
+      'app': 'Novium',
+      'schema': 'novium.sync.v1',
+      'version': 1,
+      'exportedAt': '2026-12-28T06:00:00.000Z',
+      'blacklistedGameIds': ['desktop_blacklisted_app'],
+      'games': [
+        {
+          'id': 'desktop_spider_man',
+          'title': 'Spider-Man',
+          'platform': 'steam',
+          'status': 'playing',
+          'coverUrl':
+              'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1817070/library_600x900.jpg',
+          'playtimeMinutes': 120,
+          'addedAt': '2026-01-01T00:00:00.000Z',
+          'updatedAt': '2026-12-28T06:00:00.000Z',
+          'achievements': [],
+        },
+      ],
+      'accounts': [],
+    });
+
+    await store.importSnapshotJson(snapshotJson, merge: true);
+    expect(store.gameById('desktop_blacklisted_app'), isNull);
+    expect(store.gameById('manual_mobile_game'), isNotNull);
+    expect(
+      store.gameById('desktop_spider_man')!.coverUrl,
+      'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1817070/library_600x900.jpg',
+    );
+  });
+
+  test(
+    'continuePlaying ranks most recently played ahead of unplayed games with newer updatedAt',
+    () async {
+      final store = AppStore(
+        storage: MemoryKeyValueStore(),
+        steam: SteamService(client: _steamMock()),
+      );
+      await store.init();
+      await store.addGame(
+        Game(
+          id: 'desktop_spider_man',
+          title: 'Spider-Man Remastered',
+          platform: GamePlatform.steam,
+          status: GameStatus.playing,
+          addedAt: DateTime.utc(2026, 12, 28),
+          updatedAt: DateTime.utc(2026, 12, 28, 12, 0),
+          lastPlayedAt: null,
+          summaryTotal: 78,
+          summaryUnlocked: 58,
+        ),
+      );
+      await store.addGame(
+        Game(
+          id: 'desktop_phantom_blade_zero',
+          title: 'Phantom Blade Zero',
+          platform: GamePlatform.steam,
+          status: GameStatus.playing,
+          playtimeMinutes: 1436,
+          addedAt: DateTime.utc(2026, 12, 20),
+          updatedAt: DateTime.utc(2026, 12, 26, 18, 0),
+          lastPlayedAt: DateTime.utc(2026, 12, 26, 18, 0),
+          summaryTotal: 66,
+          summaryUnlocked: 41,
+        ),
+      );
+
+      expect(store.continuePlaying.first.id, 'desktop_phantom_blade_zero');
+      expect(store.settings.accentId, 'mono');
+      expect(AppSettings.fromJson({'accentId': 'violet'}).accentId, 'mono');
+    },
+  );
+
+  test(
+    'SnapshotCodec accepts synced raster data URI covers and rejects SVG data URIs',
+    () {
+      final codec = SnapshotCodec();
+      const validJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+      const unsafeSvg = 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=';
+      final decoded = codec.decode(
+        jsonEncode({
+          'app': 'Novium',
+          'schema': 'novium.sync.v1',
+          'version': 1,
+          'games': [
+            {
+              'id': 'desktop_pbz',
+              'title': 'Phantom Blade Zero',
+              'platform': 'steam',
+              'coverUrl': validJpeg,
+            },
+            {
+              'id': 'desktop_bad',
+              'title': 'Bad Cover',
+              'platform': 'steam',
+              'coverUrl': unsafeSvg,
+            },
+          ],
+          'accounts': [],
+        }),
+      );
+      expect(decoded.games[0].coverUrl, validJpeg);
+      expect(decoded.games[1].coverUrl, isNull);
+    },
+  );
 }

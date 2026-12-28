@@ -47,11 +47,12 @@ class ProgressRing extends StatelessWidget {
       );
     }
 
-    if (!animate) return builder(clamped.toDouble());
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (!animate || reduceMotion) return builder(clamped.toDouble());
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: clamped.toDouble()),
-      duration: const Duration(milliseconds: 750),
-      curve: Curves.easeOutCubic,
+      duration: const Duration(milliseconds: 220),
+      curve: const Cubic(0.22, 1, 0.36, 1),
       builder: (context, animatedValue, _) => builder(animatedValue),
     );
   }

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/game.dart';
 import '../../core/theme/novium_theme.dart';
+import '../../core/utils/json_utils.dart';
+import 'game_cover.dart';
 import 'pressable_scale.dart';
 
 class AchievementTile extends StatelessWidget {
@@ -38,18 +40,21 @@ class AchievementTile extends StatelessWidget {
               ? palette.warning
               : (rarity <= 20 ? palette.accent : palette.textMuted));
 
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final tile = AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
         color: unlocked
-            ? palette.accent.withValues(alpha: 0.075)
-            : palette.surface.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(18),
+            ? Color.lerp(palette.surface, palette.accent, 0.06)
+            : palette.surface,
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: unlocked
-              ? palette.accent.withValues(alpha: 0.24)
+              ? palette.accent.withValues(alpha: 0.28)
               : palette.border,
         ),
       ),
@@ -57,7 +62,7 @@ class AchievementTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _AchievementIcon(achievement: achievement, unlocked: unlocked),
-          const SizedBox(width: 12),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -70,7 +75,7 @@ class AchievementTile extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: context.texts.titleSmall?.copyWith(
-                          fontSize: 13.5,
+                          fontSize: 13,
                           color: unlocked
                               ? palette.textPrimary
                               : palette.textSecondary,
@@ -84,20 +89,19 @@ class AchievementTile extends StatelessWidget {
                         '${achievement.points} pts',
                         style: context.texts.labelSmall?.copyWith(
                           fontSize: 10,
-                          letterSpacing: 0.2,
                           color: palette.textMuted,
                         ),
                       ),
                     ],
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 2),
                 Text(
                   description,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: context.texts.bodySmall?.copyWith(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     height: 1.35,
                     color: hidden ? palette.textMuted : palette.textSecondary,
                   ),
@@ -105,31 +109,18 @@ class AchievementTile extends StatelessWidget {
                 if (showGameTitle &&
                     gameTitle != null &&
                     gameTitle!.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.videogame_asset_rounded,
-                        size: 12,
-                        color: palette.textMuted,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          gameTitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.texts.labelSmall?.copyWith(
-                            fontSize: 10.5,
-                            letterSpacing: 0.1,
-                            color: palette.textMuted,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 5),
+                  Text(
+                    gameTitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.texts.labelSmall?.copyWith(
+                      fontSize: 10.5,
+                      color: palette.textMuted,
+                    ),
                   ),
                 ],
-                const SizedBox(height: 7),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
@@ -161,7 +152,7 @@ class AchievementTile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          _UnlockIndicator(unlocked: unlocked, onTap: onTap),
+          _UnlockIndicator(unlocked: unlocked),
         ],
       ),
     );
@@ -170,7 +161,7 @@ class AchievementTile extends StatelessWidget {
     return PressableScale(
       onTap: onTap,
       onLongPress: onLongPress,
-      scale: 0.985,
+      scale: 0.988,
       semanticsLabel: '$title, ${unlocked ? 'unlocked' : 'locked'}',
       child: tile,
     );
@@ -199,97 +190,95 @@ class _AchievementIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final iconUrl = achievement.iconUrl?.trim() ?? '';
+    final iconUrl = safeCoverImageRef(achievement.iconUrl) ?? '';
     final fallback = Icon(
       unlocked ? Icons.emoji_events_rounded : Icons.lock_outline_rounded,
-      size: 21,
+      size: 19,
       color: unlocked ? palette.accent : palette.textMuted,
     );
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      width: 44,
-      height: 44,
+    Widget imageWidget;
+    if (iconUrl.isEmpty) {
+      imageWidget = Center(child: fallback);
+    } else if (iconUrl.startsWith('data:image/')) {
+      final bytes = decodeDataUriBytes(iconUrl);
+      imageWidget = bytes == null
+          ? Center(child: fallback)
+          : Opacity(
+              opacity: unlocked ? 1 : 0.45,
+              child: Image.memory(
+                bytes,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                cacheWidth: 96,
+                excludeFromSemantics: true,
+                errorBuilder: (_, _, _) => Center(child: fallback),
+              ),
+            );
+    } else {
+      imageWidget = Opacity(
+        opacity: unlocked ? 1 : 0.45,
+        child: Image.network(
+          iconUrl,
+          fit: BoxFit.cover,
+          cacheWidth: 128,
+          excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => Center(child: fallback),
+        ),
+      );
+    }
+    return Container(
+      width: 40,
+      height: 40,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(13),
-        gradient: unlocked
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  palette.accent.withValues(alpha: 0.32),
-                  palette.accent2.withValues(alpha: 0.14),
-                ],
-              )
-            : null,
-        color: unlocked ? null : palette.surfaceHigh.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(10),
+        color: unlocked
+            ? palette.accent.withValues(alpha: 0.14)
+            : palette.surfaceHigh,
         border: Border.all(
           color: unlocked
-              ? palette.accent.withValues(alpha: 0.45)
+              ? palette.accent.withValues(alpha: 0.35)
               : palette.border,
         ),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: iconUrl.isEmpty
-            ? Center(child: fallback)
-            : Opacity(
-                opacity: unlocked ? 1 : 0.48,
-                child: Image.network(
-                  iconUrl,
-                  fit: BoxFit.cover,
-                  cacheWidth: 128,
-                  errorBuilder: (_, _, _) => Center(child: fallback),
-                ),
-              ),
+        borderRadius: BorderRadius.circular(9),
+        child: imageWidget,
       ),
     );
   }
 }
 
 class _UnlockIndicator extends StatelessWidget {
-  const _UnlockIndicator({required this.unlocked, this.onTap});
+  const _UnlockIndicator({required this.unlocked});
 
   final bool unlocked;
-  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final indicator = AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedContainer(
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 180),
       curve: Curves.easeOutCubic,
-      width: 28,
-      height: 28,
+      width: 24,
+      height: 24,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: unlocked ? palette.accentGradient : null,
-        color: unlocked ? null : Colors.transparent,
+        color: unlocked ? palette.accent : Colors.transparent,
         border: Border.all(
-          color: unlocked ? Colors.transparent : palette.borderStrong,
+          color: unlocked ? palette.accent : palette.borderStrong,
           width: 1.5,
         ),
-        boxShadow: unlocked
-            ? [
-                BoxShadow(
-                  color: palette.accent.withValues(alpha: 0.32),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
-                ),
-              ]
-            : null,
       ),
-      child: AnimatedScale(
-        scale: unlocked ? 1 : 0.4,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutBack,
-        child: Icon(
-          Icons.check_rounded,
-          size: 17,
-          color: unlocked ? inkOn(palette.accent) : Colors.transparent,
-        ),
+      child: Icon(
+        Icons.check_rounded,
+        size: 15,
+        color: unlocked ? inkOn(palette.accent) : Colors.transparent,
       ),
     );
-    return indicator;
   }
 }
 
@@ -307,23 +296,23 @@ class _MetaPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 11, color: color),
+          Icon(icon, size: 10.5, color: color),
           const SizedBox(width: 3),
           Text(
             label,
             style: TextStyle(
+              fontFamily: 'Inter',
               fontSize: 10,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
               color: color,
-              letterSpacing: 0.1,
             ),
           ),
         ],

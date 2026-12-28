@@ -1,44 +1,104 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import 'core/state/app_store.dart';
 import 'core/state/store_scope.dart';
 import 'core/theme/novium_theme.dart';
 import 'ui/features/shell/home_shell.dart';
-import 'ui/widgets/gradient_button.dart';
 import 'ui/widgets/page_heading.dart';
 
-class NoviumApp extends StatelessWidget {
+class NoviumApp extends StatefulWidget {
   const NoviumApp({super.key, required this.store});
 
   final AppStore store;
 
   @override
+  State<NoviumApp> createState() => _NoviumAppState();
+}
+
+class _NoviumAppState extends State<NoviumApp> with WidgetsBindingObserver {
+  late String _accentId;
+  late bool _oledBlack;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _accentId = widget.store.settings.accentId;
+    _oledBlack = widget.store.settings.oledBlack;
+    widget.store.addListener(_onStoreChanged);
+    _applySystemBars();
+  }
+
+  @override
+  void didUpdateWidget(covariant NoviumApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChanged);
+      widget.store.addListener(_onStoreChanged);
+      _onStoreChanged();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    _applySystemBars();
+  }
+
+  void _onStoreChanged() {
+    final settings = widget.store.settings;
+    if (settings.accentId == _accentId && settings.oledBlack == _oledBlack) {
+      return;
+    }
+    _accentId = settings.accentId;
+    _oledBlack = settings.oledBlack;
+    _applySystemBars();
+    if (mounted) setState(() {});
+  }
+
+  void _applySystemBars() {
+    final palette = NoviumPalette.forTheme(
+      accent: accentPaletteById(_accentId),
+      oledBlack: _oledBlack,
+    );
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        systemNavigationBarColor: palette.bg,
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return StoreScope(
-      store: store,
-      child: AnimatedBuilder(
-        animation: store,
-        builder: (context, _) {
-          final settings = store.settings;
-          return MaterialApp(
-            title: 'Novium',
-            debugShowCheckedModeBanner: false,
-            themeMode: ThemeMode.dark,
-            theme: buildNoviumTheme(
-              accentId: settings.accentId,
-              oledBlack: settings.oledBlack,
-            ),
-            builder: (context, child) {
-              final media = MediaQuery.of(context);
-              final scale = media.textScaler.scale(1).clamp(0.85, 1.22);
-              return MediaQuery(
-                data: media.copyWith(textScaler: TextScaler.linear(scale)),
-                child: child ?? const SizedBox.shrink(),
-              );
-            },
-            home: const _RootGate(),
+      store: widget.store,
+      child: MaterialApp(
+        title: 'Novium',
+        debugShowCheckedModeBanner: false,
+        themeMode: ThemeMode.dark,
+        theme: buildNoviumTheme(
+          accentId: _accentId,
+          oledBlack: _oledBlack,
+        ),
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          final scale = media.textScaler.scale(1).clamp(0.85, 2.0);
+          return MediaQuery(
+            data: media.copyWith(textScaler: TextScaler.linear(scale)),
+            child: child ?? const SizedBox.shrink(),
           );
         },
+        home: const _RootGate(),
       ),
     );
   }
@@ -50,10 +110,13 @@ class _RootGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 380),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      switchInCurve: const Cubic(0.22, 1, 0.36, 1),
+      switchOutCurve: Curves.easeIn,
       child: store.hydrated
           ? const HomeShell(key: ValueKey('shell'))
           : const _SplashScreen(key: ValueKey('splash')),
@@ -67,37 +130,41 @@ class _SplashScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
       backgroundColor: palette.bg,
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const BrandMark(size: 58),
-            const SizedBox(height: 18),
-            GradientText(
-              'NOVIUM',
-              style: context.texts.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w900,
-                letterSpacing: 3.5,
+            const BrandMark(size: 56),
+            const SizedBox(height: 16),
+            Text(
+              'Novium',
+              style: context.texts.headlineLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.4,
+                color: palette.textPrimary,
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               'Loading your library...',
               style: context.texts.bodySmall?.copyWith(
                 color: palette.textMuted,
               ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 20),
             SizedBox(
               width: 120,
-              child: LinearProgressIndicator(
-                minHeight: 3,
-                borderRadius: BorderRadius.circular(999),
-                color: palette.accent,
-                backgroundColor: Colors.white.withValues(alpha: 0.08),
-              ),
+              child: reduceMotion
+                  ? const SizedBox(height: 3)
+                  : LinearProgressIndicator(
+                      minHeight: 3,
+                      borderRadius: BorderRadius.circular(999),
+                      color: palette.accent,
+                      backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    ),
             ),
           ],
         ),
