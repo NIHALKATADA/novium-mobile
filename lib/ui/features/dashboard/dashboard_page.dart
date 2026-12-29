@@ -6,7 +6,6 @@ import '../../../core/state/store_scope.dart';
 import '../../../core/theme/novium_theme.dart';
 import '../../../core/theme/platform_style.dart';
 import '../../widgets/achievement_tile.dart';
-import '../../widgets/animated_entrance.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/game_card.dart';
 import '../../widgets/game_cover.dart';
@@ -100,53 +99,48 @@ class DashboardPage extends StatelessWidget {
                       onCloudTap: () => onNavigate(2),
                     ),
                     const SizedBox(height: 16),
-                    RepaintBoundary(
-                      child: AnimatedEntrance(child: _OverviewCard(store: store)),
-                    ),
+                    RepaintBoundary(child: _OverviewCard(store: store)),
                     const SizedBox(height: 20),
                     if (games.isEmpty)
-                      AnimatedEntrance(
-                        index: 1,
-                        child: EmptyState(
-                          icon: Icons.videogame_asset_outlined,
-                          title: 'Your collection starts here',
-                          message:
-                              'Sign in with Google to pull your desktop Novium library, add games manually, or import a JSON snapshot.',
-                          actions: [
-                            NoviumButton(
-                              label: 'Google Drive sync',
-                              icon: Icons.cloud_sync_rounded,
-                              onPressed: () => onNavigate(2),
-                            ),
-                            NoviumButton(
-                              label: 'Add a game',
-                              icon: Icons.add_rounded,
-                              variant: NoviumButtonVariant.secondary,
-                              onPressed: () => _openAdd(context),
-                            ),
-                            NoviumButton(
-                              label: 'Load demo library',
-                              icon: Icons.sports_esports_outlined,
-                              variant: NoviumButtonVariant.ghost,
-                              onPressed: () async {
-                                await store.loadDemoData();
-                                if (context.mounted) {
-                                  showNoviumToast(
-                                    context,
-                                    'Demo library loaded.',
-                                    success: true,
-                                  );
-                                }
-                              },
-                            ),
-                            NoviumButton(
-                              label: 'Import snapshot',
-                              icon: Icons.file_upload_outlined,
-                              variant: NoviumButtonVariant.ghost,
-                              onPressed: () => showImportSnapshotDialog(context),
-                            ),
-                          ],
-                        ),
+                      EmptyState(
+                        icon: Icons.videogame_asset_outlined,
+                        title: 'Your collection starts here',
+                        message:
+                            'Sign in with Google to pull your desktop Novium library, add games manually, or import a JSON snapshot.',
+                        actions: [
+                          NoviumButton(
+                            label: 'Google Drive sync',
+                            icon: Icons.cloud_sync_rounded,
+                            onPressed: () => onNavigate(2),
+                          ),
+                          NoviumButton(
+                            label: 'Add a game',
+                            icon: Icons.add_rounded,
+                            variant: NoviumButtonVariant.secondary,
+                            onPressed: () => _openAdd(context),
+                          ),
+                          NoviumButton(
+                            label: 'Load demo library',
+                            icon: Icons.sports_esports_outlined,
+                            variant: NoviumButtonVariant.ghost,
+                            onPressed: () async {
+                              await store.loadDemoData();
+                              if (context.mounted) {
+                                showNoviumToast(
+                                  context,
+                                  'Demo library loaded.',
+                                  success: true,
+                                );
+                              }
+                            },
+                          ),
+                          NoviumButton(
+                            label: 'Import snapshot',
+                            icon: Icons.file_upload_outlined,
+                            variant: NoviumButtonVariant.ghost,
+                            onPressed: () => showImportSnapshotDialog(context),
+                          ),
+                        ],
                       ),
                   ],
                 ),
@@ -156,133 +150,129 @@ class DashboardPage extends StatelessWidget {
           if (games.isNotEmpty) ...[
             if (shelfGames.isNotEmpty)
               SliverToBoxAdapter(
-                child: AnimatedEntrance(
-                  index: 1,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SectionHeader(
-                          title: continueGames.isNotEmpty
-                              ? 'Continue playing'
-                              : 'Recently updated',
-                          trailing: TextButton(
-                            onPressed: () => onNavigate(1),
-                            child: const Text('All games'),
-                          ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SectionHeader(
+                        title: continueGames.isNotEmpty
+                            ? 'Continue playing'
+                            : 'Recently updated',
+                        trailing: TextButton(
+                          onPressed: () => onNavigate(1),
+                          child: const Text('All games'),
                         ),
-                        SizedBox(
-                          height: shelfHeight,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            physics: const BouncingScrollPhysics(),
-                            itemCount: shelfGames.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 11),
-                            itemBuilder: (context, index) {
-                              final game = shelfGames[index];
-                              return GameShelfCard(
-                                game: game,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        GameDetailPage(gameId: game.id),
+                      ),
+                      SizedBox(
+                        height: shelfHeight,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: shelfGames.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(width: 11),
+                          itemBuilder: (context, index) {
+                            final game = shelfGames[index];
+                            final heroTag = 'hero-continue-${game.id}';
+                            return GameShelfCard(
+                              game: game,
+                              heroTag: heroTag,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => GameDetailPage(
+                                    gameId: game.id,
+                                    heroTag: heroTag,
                                   ),
                                 ),
-                              );
-                            },
-                          ),
+                              ),
+                            );
+                          },
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             if (almostComplete.isNotEmpty)
               SliverToBoxAdapter(
-                child: AnimatedEntrance(
-                  index: 2,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SectionHeader(
-                          title: 'Almost complete',
-                          trailing: TextButton(
-                            onPressed: () => onNavigate(1),
-                            child: const Text('Library'),
-                          ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SectionHeader(
+                        title: 'Almost complete',
+                        trailing: TextButton(
+                          onPressed: () => onNavigate(1),
+                          child: const Text('Library'),
                         ),
-                        SizedBox(
-                          height: shelfHeight,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            physics: const BouncingScrollPhysics(),
-                            itemCount: almostComplete.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 11),
-                            itemBuilder: (context, index) {
-                              final game = almostComplete[index];
-                              return GameShelfCard(
-                                game: game,
-                                onTap: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        GameDetailPage(gameId: game.id),
+                      ),
+                      SizedBox(
+                        height: shelfHeight,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: almostComplete.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(width: 11),
+                          itemBuilder: (context, index) {
+                            final game = almostComplete[index];
+                            final heroTag = 'hero-almost-${game.id}';
+                            return GameShelfCard(
+                              game: game,
+                              heroTag: heroTag,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => GameDetailPage(
+                                    gameId: game.id,
+                                    heroTag: heroTag,
                                   ),
                                 ),
-                              );
-                            },
-                          ),
+                              ),
+                            );
+                          },
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             if (recentUnlocks.isNotEmpty)
               SliverToBoxAdapter(
-                child: AnimatedEntrance(
-                  index: 3,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const SectionHeader(title: 'Recent unlocks'),
-                        for (final entry in recentUnlocks) ...[
-                          AchievementTile(
-                            achievement: entry.achievement,
-                            gameTitle: entry.game.title,
-                            showGameTitle: true,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    GameDetailPage(gameId: entry.game.id),
-                              ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SectionHeader(title: 'Recent unlocks'),
+                      for (final entry in recentUnlocks) ...[
+                        AchievementTile(
+                          achievement: entry.achievement,
+                          gameTitle: entry.game.title,
+                          showGameTitle: true,
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  GameDetailPage(gameId: entry.game.id),
                             ),
                           ),
-                          const SizedBox(height: 8),
-                        ],
+                        ),
+                        const SizedBox(height: 8),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),
             SliverToBoxAdapter(
-              child: AnimatedEntrance(
-                index: 4,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const SectionHeader(title: 'Platforms'),
-                      _PlatformBreakdownCard(store.platformCounts),
-                    ],
-                  ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SectionHeader(title: 'Platforms'),
+                    _PlatformBreakdownCard(store.platformCounts),
+                  ],
                 ),
               ),
             ),
@@ -550,7 +540,7 @@ class _OverviewCard extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    GameProgressBar(value: completion, height: 5),
+                    GameProgressBar(value: completion, height: 5, animate: true),
                   ],
                 ),
               ),

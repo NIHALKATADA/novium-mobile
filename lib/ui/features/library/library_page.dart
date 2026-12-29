@@ -197,9 +197,11 @@ class _LibraryPageState extends State<LibraryPage> {
     });
   }
 
-  void _openDetail(Game game) {
+  void _openDetail(Game game, {String? heroTag}) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => GameDetailPage(gameId: game.id)),
+      MaterialPageRoute<void>(
+        builder: (_) => GameDetailPage(gameId: game.id, heroTag: heroTag),
+      ),
     );
   }
 
@@ -553,10 +555,11 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final game = filtered[index];
+                  final heroTag = 'hero-grid-${game.id}';
                   return GameGridCard(
                     game: game,
-                    heroTag: 'cover-${game.id}',
-                    onTap: () => _openDetail(game),
+                    heroTag: heroTag,
+                    onTap: () => _openDetail(game, heroTag: heroTag),
                   );
                 }, childCount: filtered.length),
               ),
@@ -569,9 +572,11 @@ class _LibraryPageState extends State<LibraryPage> {
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, index) {
                   final game = filtered[index];
+                  final heroTag = 'hero-list-${game.id}';
                   return GameListTile(
                     game: game,
-                    onTap: () => _openDetail(game),
+                    heroTag: heroTag,
+                    onTap: () => _openDetail(game, heroTag: heroTag),
                   );
                 },
               ),

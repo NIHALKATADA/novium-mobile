@@ -21,13 +21,17 @@ class IoMediaCacheService implements MediaCacheService {
   static const int _maxNetworkCacheBytes = 80 * 1024 * 1024;
   static const int _maxNetworkFileBytes = 4 * 1024 * 1024;
   static const int _maxNetworkFiles = 5000;
+  static const int _maxConcurrentFetches = 4;
 
   final Directory _mediaDir;
   final Directory _networkDir;
   final http.Client _client;
   final Map<String, Future<String?>> _inFlight = {};
+  final Map<String, String> _networkFileNameCache = {};
   final Set<String> _knownMediaFiles = {};
   final Set<String> _knownNetworkFiles = {};
+  int _activeFetches = 0;
+  final List<Completer<void>> _fetchWaiters = [];
 
   static Future<IoMediaCacheService> create({
     Directory? baseSupportDir,
@@ -88,7 +92,7 @@ class IoMediaCacheService implements MediaCacheService {
     final fileName = '$hash.$ext';
     final file = File('${_mediaDir.path}${Platform.pathSeparator}$fileName');
 
-    if (!_knownMediaFiles.contains(fileName) || !file.existsSync()) {
+    if (!_knownMediaFiles.contains(fileName) || !(await file.exists())) {
       try {
         final bytes = base64Decode(b64);
         if (bytes.isEmpty) return null;
@@ -111,18 +115,15 @@ class IoMediaCacheService implements MediaCacheService {
     if (!RegExp(r'^[a-f0-9]{16,64}\.(?:jpg|jpeg|png|webp)$').hasMatch(fileName)) {
       return null;
     }
-    final path = '${_mediaDir.path}${Platform.pathSeparator}$fileName';
-    if (_knownMediaFiles.contains(fileName)) return path;
-    if (File(path).existsSync()) {
-      _knownMediaFiles.add(fileName);
-      return path;
-    }
-    return null;
+    if (!_knownMediaFiles.contains(fileName)) return null;
+    return '${_mediaDir.path}${Platform.pathSeparator}$fileName';
   }
 
   String _networkFileName(String url) {
-    final hash = sha256.convert(utf8.encode(url)).toString().substring(0, 24);
-    return '$hash.img';
+    return _networkFileNameCache.putIfAbsent(url, () {
+      final hash = sha256.convert(utf8.encode(url)).toString().substring(0, 24);
+      return '$hash.img';
+    });
   }
 
   @override
@@ -130,13 +131,26 @@ class IoMediaCacheService implements MediaCacheService {
     final safe = safeImageUrl(url);
     if (safe == null) return null;
     final fileName = _networkFileName(safe);
-    final path = '${_networkDir.path}${Platform.pathSeparator}$fileName';
-    if (_knownNetworkFiles.contains(fileName)) return path;
-    if (File(path).existsSync()) {
-      _knownNetworkFiles.add(fileName);
-      return path;
+    if (!_knownNetworkFiles.contains(fileName)) return null;
+    return '${_networkDir.path}${Platform.pathSeparator}$fileName';
+  }
+
+  Future<void> _acquireFetchSlot() async {
+    if (_activeFetches < _maxConcurrentFetches) {
+      _activeFetches++;
+      return;
     }
-    return null;
+    final waiter = Completer<void>();
+    _fetchWaiters.add(waiter);
+    await waiter.future;
+  }
+
+  void _releaseFetchSlot() {
+    if (_fetchWaiters.isNotEmpty) {
+      _fetchWaiters.removeAt(0).complete();
+    } else if (_activeFetches > 0) {
+      _activeFetches--;
+    }
   }
 
   @override
@@ -147,6 +161,7 @@ class IoMediaCacheService implements MediaCacheService {
     if (existing != null) return Future.value(existing);
 
     return _inFlight.putIfAbsent(safe, () async {
+      await _acquireFetchSlot();
       try {
         final response = await _client
             .get(Uri.parse(safe))
@@ -168,6 +183,7 @@ class IoMediaCacheService implements MediaCacheService {
       } catch (_) {
         return null;
       } finally {
+        _releaseFetchSlot();
         _inFlight.remove(safe);
       }
     });

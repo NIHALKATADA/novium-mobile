@@ -371,14 +371,20 @@ ThemeData buildNoviumTheme({
       textStyle: textTheme.bodySmall?.copyWith(color: palette.textPrimary),
     ),
     focusColor: palette.accent.withValues(alpha: 0.28),
-    pageTransitionsTheme: const PageTransitionsTheme(
+    pageTransitionsTheme: PageTransitionsTheme(
       builders: {
-        TargetPlatform.android: NoviumPageTransitionsBuilder(),
-        TargetPlatform.iOS: NoviumPageTransitionsBuilder(),
-        TargetPlatform.macOS: NoviumPageTransitionsBuilder(),
-        TargetPlatform.windows: NoviumPageTransitionsBuilder(),
-        TargetPlatform.linux: NoviumPageTransitionsBuilder(),
-        TargetPlatform.fuchsia: NoviumPageTransitionsBuilder(),
+        TargetPlatform.android: PredictiveBackPageTransitionsBuilder(
+          fallbackColor: palette.bg,
+        ),
+        TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: palette.bg,
+        ),
+        TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: palette.bg,
+        ),
+        TargetPlatform.fuchsia: FadeForwardsPageTransitionsBuilder(
+          backgroundColor: palette.bg,
+        ),
       },
     ),
     inputDecorationTheme: InputDecorationTheme(

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -39,6 +38,50 @@ Uint8List? decodeDataUriBytes(String dataUri) {
 }
 
 enum GameCoverVariant { poster, hero }
+
+/// Shared-element Hero wrapper for poster covers with a clean stateless
+/// shuttle that never flashes, clips awkwardly, or fights fixed child sizing.
+class GameCoverHero extends StatelessWidget {
+  const GameCoverHero({
+    super.key,
+    required this.tag,
+    required this.game,
+    required this.child,
+    this.borderRadius = 11,
+  });
+
+  final String? tag;
+  final Game game;
+  final Widget child;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final heroTag = tag;
+    if (heroTag == null || heroTag.isEmpty) return child;
+    return Hero(
+      tag: heroTag,
+      flightShuttleBuilder:
+          (
+            flightContext,
+            animation,
+            flightDirection,
+            fromHeroContext,
+            toHeroContext,
+          ) {
+            return Material(
+              type: MaterialType.transparency,
+              child: GameCover(
+                game: game,
+                borderRadius: borderRadius,
+                variant: GameCoverVariant.poster,
+              ),
+            );
+          },
+      child: child,
+    );
+  }
+}
 
 class _CoverCandidate {
   const _CoverCandidate(this.url, {this.isLandscapeFallback = false});
@@ -192,7 +235,7 @@ class _GameCoverState extends State<GameCover> {
     } else {
       final candidate = _candidates[_index];
       final currentIndex = _index;
-      final cacheWidth = widget.variant == GameCoverVariant.hero ? 960 : 480;
+      final cacheWidth = widget.variant == GameCoverVariant.hero ? 720 : 360;
 
       if (candidate.url.startsWith(MediaCacheService.schemePrefix)) {
         final localPath = MediaCacheService.instance.resolveMediaFilePath(
@@ -289,6 +332,7 @@ class _GameCoverState extends State<GameCover> {
             alignment: Alignment.center,
             width: double.infinity,
             height: double.infinity,
+            gaplessPlayback: true,
             cacheWidth: cacheWidth,
             filterQuality: FilterQuality.medium,
             errorBuilder: (_, _, _) {
@@ -296,11 +340,8 @@ class _GameCoverState extends State<GameCover> {
               return fallback;
             },
             frameBuilder: (context, img, frame, wasSynchronouslyLoaded) {
-              if (wasSynchronouslyLoaded) return img;
-              return AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                child: frame == null ? fallback : img,
-              );
+              if (wasSynchronouslyLoaded || frame != null) return img;
+              return fallback;
             },
           );
         }
@@ -348,17 +389,18 @@ class _CenteredLandscapeCover extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         ColoredBox(color: palette.surface),
-        ImageFiltered(
-          imageFilter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Opacity(
-            opacity: 0.42,
-            child: Image.network(
-              url,
-              fit: BoxFit.cover,
-              alignment: Alignment.center,
-              cacheWidth: 240,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            ),
+        // Tiny low-res upscaled backdrop gives a soft ambient frame without
+        // allocating a GPU Gaussian blur saveLayer on every scrolling card.
+        Opacity(
+          opacity: 0.34,
+          child: Image.network(
+            url,
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+            gaplessPlayback: true,
+            cacheWidth: 48,
+            filterQuality: FilterQuality.low,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
           ),
         ),
         DecoratedBox(
@@ -367,9 +409,9 @@ class _CenteredLandscapeCover extends StatelessWidget {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Colors.black.withValues(alpha: 0.35),
-                Colors.transparent,
-                Colors.black.withValues(alpha: 0.45),
+                Colors.black.withValues(alpha: 0.5),
+                Colors.black.withValues(alpha: 0.25),
+                Colors.black.withValues(alpha: 0.6),
               ],
             ),
           ),
@@ -383,6 +425,7 @@ class _CenteredLandscapeCover extends StatelessWidget {
                 url,
                 fit: BoxFit.contain,
                 alignment: Alignment.center,
+                gaplessPlayback: true,
                 cacheWidth: cacheWidth,
                 filterQuality: FilterQuality.medium,
                 errorBuilder: (_, _, _) {

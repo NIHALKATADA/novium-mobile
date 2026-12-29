@@ -39,11 +39,13 @@ class GameProgressBar extends StatelessWidget {
     required this.value,
     this.height = 3.5,
     this.colors,
+    this.animate = false,
   });
 
   final double value;
   final double height;
   final List<Color>? colors;
+  final bool animate;
 
   @override
   Widget build(BuildContext context) {
@@ -74,7 +76,7 @@ class GameProgressBar extends StatelessWidget {
               ColoredBox(color: Colors.white.withValues(alpha: 0.08)),
               Align(
                 alignment: Alignment.centerLeft,
-                child: reduceMotion
+                child: (!animate || reduceMotion)
                     ? fill
                     : TweenAnimationBuilder<double>(
                         tween: Tween(begin: 0, end: clamped),
@@ -122,9 +124,12 @@ class _PosterFrame extends StatelessWidget {
       borderRadius: borderRadius,
       variant: GameCoverVariant.poster,
     );
-    if (heroTag != null) {
-      cover = Hero(tag: heroTag!, child: cover);
-    }
+    cover = GameCoverHero(
+      tag: heroTag,
+      game: game,
+      borderRadius: borderRadius,
+      child: cover,
+    );
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(borderRadius),
@@ -313,11 +318,13 @@ class GameShelfCard extends StatelessWidget {
     required this.game,
     required this.onTap,
     this.width = 134,
+    this.heroTag,
   });
 
   final Game game;
   final VoidCallback onTap;
   final double width;
+  final String? heroTag;
 
   @override
   Widget build(BuildContext context) {
@@ -335,7 +342,11 @@ class GameShelfCard extends StatelessWidget {
             children: [
               AspectRatio(
                 aspectRatio: 2 / 3,
-                child: _PosterFrame(game: game, borderRadius: 11),
+                child: _PosterFrame(
+                  game: game,
+                  borderRadius: 11,
+                  heroTag: heroTag,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -373,33 +384,45 @@ class GameShelfCard extends StatelessWidget {
 }
 
 class GameListTile extends StatelessWidget {
-  const GameListTile({super.key, required this.game, required this.onTap});
+  const GameListTile({
+    super.key,
+    required this.game,
+    required this.onTap,
+    this.heroTag,
+  });
 
   final Game game;
   final VoidCallback onTap;
+  final String? heroTag;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return NoviumCard(
-      onTap: onTap,
-      padding: const EdgeInsets.all(10),
-      borderRadius: 12,
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 72,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: palette.border),
+    return RepaintBoundary(
+      child: NoviumCard(
+        onTap: onTap,
+        padding: const EdgeInsets.all(10),
+        borderRadius: 12,
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 72,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: palette.border),
+              ),
+              child: GameCoverHero(
+                tag: heroTag,
+                game: game,
+                borderRadius: 7,
+                child: GameCover(
+                  game: game,
+                  borderRadius: 7,
+                  variant: GameCoverVariant.poster,
+                ),
+              ),
             ),
-            child: GameCover(
-              game: game,
-              borderRadius: 7,
-              variant: GameCoverVariant.poster,
-            ),
-          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -478,6 +501,7 @@ class GameListTile extends StatelessWidget {
           const SizedBox(width: 6),
           Icon(Icons.chevron_right_rounded, color: palette.textMuted, size: 18),
         ],
+      ),
       ),
     );
   }

@@ -18,9 +18,10 @@ import 'add_edit_game_sheet.dart';
 enum _AchievementFilter { all, unlocked, locked }
 
 class GameDetailPage extends StatefulWidget {
-  const GameDetailPage({super.key, required this.gameId});
+  const GameDetailPage({super.key, required this.gameId, this.heroTag});
 
   final String gameId;
+  final String? heroTag;
 
   @override
   State<GameDetailPage> createState() => _GameDetailPageState();
@@ -259,26 +260,30 @@ class _GameDetailPageState extends State<GameDetailPage> {
           ),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 48),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Hero(
-                        tag: 'cover-${game.id}',
-                        child: Container(
-                          width: 74,
-                          height: 110,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: palette.borderStrong),
-                          ),
-                          child: GameCover(
-                            game: game,
-                            borderRadius: 9,
-                            variant: GameCoverVariant.poster,
+                      SizedBox(
+                        width: 74,
+                        height: 110,
+                        child: GameCoverHero(
+                          tag: widget.heroTag,
+                          game: game,
+                          borderRadius: 10,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: palette.borderStrong),
+                            ),
+                            child: GameCover(
+                              game: game,
+                              borderRadius: 9,
+                              variant: GameCoverVariant.poster,
+                            ),
                           ),
                         ),
                       ),
@@ -503,36 +508,51 @@ class _GameDetailPageState extends State<GameDetailPage> {
                           ),
                         ),
                       ),
-                    )
-                  else
-                    for (final achievement in filteredAchievements) ...[
-                      AchievementTile(
-                        key: ValueKey(achievement.id),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (filteredAchievements.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList.builder(
+                itemCount: filteredAchievements.length,
+                addRepaintBoundaries: true,
+                addAutomaticKeepAlives: false,
+                itemBuilder: (context, index) {
+                  final achievement = filteredAchievements[index];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: AchievementTile(
+                      key: ValueKey(achievement.id),
+                      achievement: achievement,
+                      revealHidden: _revealHidden,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        store.toggleAchievement(game.id, achievement.id);
+                      },
+                      onLongPress: () => _openAchievementEditor(
+                        game,
                         achievement: achievement,
-                        revealHidden: _revealHidden,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          store.toggleAchievement(game.id, achievement.id);
-                        },
-                        onLongPress: () => _openAchievementEditor(
-                          game,
-                          achievement: achievement,
-                        ),
                       ),
-                      const SizedBox(height: 8),
-                    ],
-                  if (achievements.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Center(
+                    ),
+                  );
+                },
+              ),
+            ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 48),
+              child: achievements.isNotEmpty
+                  ? Center(
                       child: TextButton.icon(
                         onPressed: () => _openAchievementEditor(game),
                         icon: const Icon(Icons.add_rounded, size: 16),
                         label: const Text('Add achievement'),
                       ),
-                    ),
-                  ],
-                ],
-              ),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ),
         ],
@@ -651,6 +671,7 @@ class _ProgressCard extends StatelessWidget {
           GameProgressBar(
             value: game.completionRatio,
             height: 5,
+            animate: true,
             colors: game.isPerfect ? [palette.success] : null,
           ),
           if (summaryOnly) ...[

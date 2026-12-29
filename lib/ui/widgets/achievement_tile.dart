@@ -46,12 +46,7 @@ class AchievementTile extends StatelessWidget {
               ? palette.warning
               : (rarity <= 20 ? palette.accent : palette.textMuted));
 
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final tile = AnimatedContainer(
-      duration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
+    final tile = Container(
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
         color: unlocked
@@ -169,13 +164,17 @@ class AchievementTile extends StatelessWidget {
       ),
     );
 
-    if (onTap == null && onLongPress == null) return tile;
-    return PressableScale(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      scale: 0.988,
-      semanticsLabel: '$title, ${unlocked ? 'unlocked' : 'locked'}',
-      child: tile,
+    if (onTap == null && onLongPress == null) {
+      return RepaintBoundary(child: tile);
+    }
+    return RepaintBoundary(
+      child: PressableScale(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        scale: 0.988,
+        semanticsLabel: '$title, ${unlocked ? 'unlocked' : 'locked'}',
+        child: tile,
+      ),
     );
   }
 
@@ -304,12 +303,7 @@ class _UnlockIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return AnimatedContainer(
-      duration: reduceMotion
-          ? Duration.zero
-          : const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
+    return Container(
       width: 24,
       height: 24,
       decoration: BoxDecoration(
@@ -320,11 +314,13 @@ class _UnlockIndicator extends StatelessWidget {
           width: 1.5,
         ),
       ),
-      child: Icon(
-        Icons.check_rounded,
-        size: 15,
-        color: unlocked ? inkOn(palette.accent) : Colors.transparent,
-      ),
+      child: unlocked
+          ? Icon(
+              Icons.check_rounded,
+              size: 15,
+              color: inkOn(palette.accent),
+            )
+          : null,
     );
   }
 }

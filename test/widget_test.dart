@@ -94,7 +94,11 @@ void main() {
     expect(find.text('Escaped the Underworld'), findsOneWidget);
 
     final before = store.gameById('demo_hades')!.unlockedAchievements;
-    await tester.ensureVisible(find.text('The Family Reunion'));
+    await tester.scrollUntilVisible(
+      find.text('The Family Reunion'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('The Family Reunion'));
     await tester.pumpAndSettle();
@@ -309,6 +313,58 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
       }
+    },
+  );
+
+  testWidgets(
+    'opening and closing games across Home and Library isolates Hero tags with zero stuck shuttles',
+    (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final store = await _buildStore(seedDemo: true);
+      await tester.pumpWidget(NoviumApp(store: store));
+      await tester.pumpAndSettle();
+
+      // Visit Library so both Home and Library are mounted inside IndexedStack.
+      await tester.tap(find.byKey(const ValueKey('nav-library')));
+      await tester.pumpAndSettle();
+
+      // Switch back to Home while Library remains mounted offstage.
+      await tester.tap(find.byKey(const ValueKey('nav-home')));
+      await tester.pumpAndSettle();
+
+      // Inactive IndexedStack tabs must disable HeroMode so offstage covers
+      // cannot collide with or stall active tab transitions.
+      final heroModes = tester
+          .widgetList<HeroMode>(find.byType(HeroMode, skipOffstage: false))
+          .toList();
+      expect(heroModes.where((m) => m.enabled).length, 1);
+
+      // Open and close a game from Home's Continue playing shelf.
+      await tester.tap(find.text('Hades').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(GameDetailPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GameDetailPage), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // Switch to Library grid and open/close the same game.
+      await tester.tap(find.byKey(const ValueKey('nav-library')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hades').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(GameDetailPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GameDetailPage), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 }

@@ -24,6 +24,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   AppStore? _store;
   bool _scheduledInitialDriveSync = false;
   int _index = 0;
+  final Set<int> _mountedTabs = {0};
 
   @override
   void initState() {
@@ -64,7 +65,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _goTo(int index) {
     if (index == _index) return;
     HapticFeedback.selectionClick();
-    setState(() => _index = index);
+    setState(() {
+      _mountedTabs.add(index);
+      _index = index;
+    });
+  }
+
+  Widget _buildTab(int index) {
+    return switch (index) {
+      0 => DashboardPage(onNavigate: _goTo),
+      1 => const LibraryPage(),
+      2 => const AccountPage(),
+      _ => const SettingsPage(),
+    };
   }
 
   Future<void> _openAdd() async {
@@ -79,14 +92,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final wide = width >= 900;
 
     // IndexedStack preserves scroll positions, Library filters, and search
-    // queries across tab switches instead of disposing distant PageView pages.
+    // queries across visited tabs, while lazy-mounting unvisited tabs and
+    // disabling HeroMode on offstage tabs so offstage covers can never hijack
+    // or stall shared-element transitions on the active tab.
     final tabBody = IndexedStack(
       index: _index,
       children: [
-        RepaintBoundary(child: DashboardPage(onNavigate: _goTo)),
-        const RepaintBoundary(child: LibraryPage()),
-        const RepaintBoundary(child: AccountPage()),
-        const RepaintBoundary(child: SettingsPage()),
+        for (var i = 0; i < 4; i++)
+          HeroMode(
+            enabled: _index == i,
+            child: _mountedTabs.contains(i)
+                ? RepaintBoundary(child: _buildTab(i))
+                : const SizedBox.shrink(),
+          ),
       ],
     );
 

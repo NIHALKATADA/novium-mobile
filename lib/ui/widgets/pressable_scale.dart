@@ -71,19 +71,17 @@ class _PressableScaleState extends State<PressableScale> {
         onTapCancel: () => _setPressed(false),
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
-        child: AnimatedContainer(
-          duration: reduceMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 120),
-          foregroundDecoration: _focused
-              ? BoxDecoration(
+        child: _focused
+            ? DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
                   borderRadius:
                       widget.borderRadius ?? BorderRadius.circular(12),
                   border: Border.all(color: palette.accent, width: 2),
-                )
-              : null,
-          child: child,
-        ),
+                ),
+                child: child,
+              )
+            : child,
       ),
     );
 
