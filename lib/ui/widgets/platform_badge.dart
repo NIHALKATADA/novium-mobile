@@ -81,9 +81,9 @@ class StatusPill extends StatelessWidget {
     late final Color color;
     switch (status) {
       case GameStatus.playing:
-        color = palette.success;
-      case GameStatus.completed:
         color = palette.accent;
+      case GameStatus.completed:
+        color = palette.success;
       case GameStatus.backlog:
         color = palette.textMuted;
       case GameStatus.onHold:
@@ -99,17 +99,24 @@ class StatusPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: compact ? 5 : 5.5,
-            height: compact ? 5 : 5.5,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 5),
+          if (status == GameStatus.completed)
+            Icon(
+              Icons.check_rounded,
+              size: compact ? 11 : 12.5,
+              color: color,
+            )
+          else
+            Container(
+              width: compact ? 5 : 5.5,
+              height: compact ? 5 : 5.5,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+          const SizedBox(width: 4),
           Text(
             status.label,
             style: TextStyle(

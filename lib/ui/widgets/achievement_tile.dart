@@ -14,6 +14,7 @@ class AchievementTile extends StatelessWidget {
     this.onLongPress,
     this.showGameTitle = false,
     this.gameTitle,
+    this.revealHidden = false,
   });
 
   final Achievement achievement;
@@ -21,12 +22,13 @@ class AchievementTile extends StatelessWidget {
   final VoidCallback? onLongPress;
   final bool showGameTitle;
   final String? gameTitle;
+  final bool revealHidden;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final unlocked = achievement.unlocked;
-    final hidden = achievement.hidden && !unlocked;
+    final hidden = achievement.hidden && !unlocked && !revealHidden;
     final title = hidden ? 'Hidden achievement' : achievement.name;
     final description = hidden
         ? 'Unlock this achievement to reveal the details.'
@@ -126,6 +128,12 @@ class AchievementTile extends StatelessWidget {
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (achievement.hidden && !unlocked && revealHidden)
+                      _MetaPill(
+                        icon: Icons.visibility_outlined,
+                        label: 'Hidden',
+                        color: palette.textSecondary,
+                      ),
                     if (rarity != null)
                       _MetaPill(
                         icon: Icons.local_fire_department_rounded,

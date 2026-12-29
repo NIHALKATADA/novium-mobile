@@ -60,7 +60,7 @@ enum GamePlatform {
 enum GameStatus {
   playing('playing', 'Playing'),
   backlog('backlog', 'Backlog'),
-  completed('completed', 'Completed'),
+  completed('completed', 'Finished'),
   onHold('on_hold', 'On hold'),
   dropped('dropped', 'Dropped');
 
@@ -71,6 +71,7 @@ enum GameStatus {
 
   static GameStatus fromId(String? id) {
     final normalized = (id ?? '').toLowerCase().trim();
+    if (normalized == 'finished') return GameStatus.completed;
     for (final status in values) {
       if (status.id == normalized) return status;
     }
@@ -344,6 +345,7 @@ class Game {
       'platform': platform.id,
       if (platformDetail.isNotEmpty) 'platformDetail': platformDetail,
       'status': status.id,
+      'finished': status == GameStatus.completed,
       if (coverUrl != null && coverUrl!.isNotEmpty) 'coverUrl': coverUrl,
       'playtimeMinutes': playtimeMinutes,
       if (rating != null) 'rating': rating,
@@ -449,6 +451,14 @@ class Game {
       'UserTotalPlaytime',
     ]);
     final rating = pickDouble(json, ['rating', 'Rating']);
+    final explicitFinished = pickBool(json, [
+      'finished',
+      'isFinished',
+      'storyFinished',
+    ]);
+    final parsedStatus = explicitFinished
+        ? GameStatus.completed
+        : GameStatus.fromId(pickString(json, ['status', 'Status']));
 
     return Game(
       id: pickId(json, ['id', 'ID'], 'g_${now.microsecondsSinceEpoch}'),
@@ -461,7 +471,7 @@ class Game {
         'consoleName',
         'console',
       ]),
-      status: GameStatus.fromId(pickString(json, ['status', 'Status'])),
+      status: parsedStatus,
       coverUrl: safeCoverImageRef(rawCover),
       playtimeMinutes: playtime < 0 ? 0 : playtime,
       rating: rating?.clamp(0.0, 5.0),

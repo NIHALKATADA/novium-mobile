@@ -56,7 +56,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Novium'), findsOneWidget);
-    expect(find.text('Overall completion'), findsOneWidget);
+    expect(find.text('Played completion'), findsOneWidget);
     expect(find.text('Continue playing'), findsOneWidget);
 
     // Tapping Playtime stat opens per-game Library breakdown sheet.

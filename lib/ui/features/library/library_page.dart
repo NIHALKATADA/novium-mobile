@@ -34,7 +34,7 @@ extension on _StatusFilter {
       case _StatusFilter.backlog:
         return 'Backlog';
       case _StatusFilter.completed:
-        return 'Completed';
+        return 'Finished';
       case _StatusFilter.perfect:
         return 'Perfect';
     }

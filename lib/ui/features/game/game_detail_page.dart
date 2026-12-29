@@ -27,7 +27,22 @@ class GameDetailPage extends StatefulWidget {
 
 class _GameDetailPageState extends State<GameDetailPage> {
   _AchievementFilter _filter = _AchievementFilter.all;
+  bool _revealHidden = false;
+  bool _sortRarest = false;
   String _refreshStatus = '';
+
+  Future<void> _toggleFinished(Game game) async {
+    final store = StoreScope.of(context);
+    final isNowFinished = await store.toggleGameFinished(game.id);
+    if (!mounted) return;
+    showNoviumToast(
+      context,
+      isNowFinished
+          ? 'Marked "${game.title}" as finished.'
+          : 'Unmarked "${game.title}" as finished.',
+      success: isNowFinished,
+    );
+  }
 
   Future<void> _edit(Game game) async {
     final id = await showAddEditGameSheet(context, game: game);
@@ -145,13 +160,24 @@ class _GameDetailPageState extends State<GameDetailPage> {
     final canRefresh = linkedAccount != null && game.sourceGameId != null;
     final syncing = store.isSyncingGame(game.id);
     final achievements = game.achievements;
+    final hiddenLockedCount = achievements
+        .where((a) => a.hidden && !a.unlocked)
+        .length;
+    final hasRarity = achievements.any((a) => a.rarityPercent != null);
     final filteredAchievements = switch (_filter) {
-      _AchievementFilter.all => achievements,
+      _AchievementFilter.all => [...achievements],
       _AchievementFilter.unlocked =>
         achievements.where((a) => a.unlocked).toList(),
       _AchievementFilter.locked =>
         achievements.where((a) => !a.unlocked).toList(),
     };
+    if (_sortRarest && hasRarity) {
+      filteredAchievements.sort((a, b) {
+        final ra = a.rarityPercent ?? 999.0;
+        final rb = b.rarityPercent ?? 999.0;
+        return ra.compareTo(rb);
+      });
+    }
 
     return Scaffold(
       backgroundColor: palette.bg,
@@ -359,6 +385,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
                     syncing: syncing,
                     refreshStatus: _refreshStatus,
                     onRefresh: () => _refresh(game),
+                    onToggleFinished: () => _toggleFinished(game),
                     onLogPlaytime: () => _logPlaytime(game),
                     onEdit: () => _edit(game),
                   ),
@@ -407,6 +434,27 @@ class _GameDetailPageState extends State<GameDetailPage> {
                               () => _filter = _AchievementFilter.locked,
                             ),
                           ),
+                          if (hasRarity) ...[
+                            const SizedBox(width: 7),
+                            _FilterChip(
+                              label: 'Rarest first',
+                              selected: _sortRarest,
+                              onTap: () =>
+                                  setState(() => _sortRarest = !_sortRarest),
+                            ),
+                          ],
+                          if (hiddenLockedCount > 0) ...[
+                            const SizedBox(width: 7),
+                            _FilterChip(
+                              label: _revealHidden
+                                  ? 'Hide spoilers'
+                                  : 'Show hidden ($hiddenLockedCount)',
+                              selected: _revealHidden,
+                              onTap: () => setState(
+                                () => _revealHidden = !_revealHidden,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -459,6 +507,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
                       AchievementTile(
                         key: ValueKey(achievement.id),
                         achievement: achievement,
+                        revealHidden: _revealHidden,
                         onTap: () =>
                             store.toggleAchievement(game.id, achievement.id),
                         onLongPress: () => _openAchievementEditor(
@@ -534,6 +583,7 @@ class _ProgressCard extends StatelessWidget {
     required this.syncing,
     required this.refreshStatus,
     required this.onRefresh,
+    required this.onToggleFinished,
     required this.onLogPlaytime,
     required this.onEdit,
   });
@@ -544,6 +594,7 @@ class _ProgressCard extends StatelessWidget {
   final bool syncing;
   final String refreshStatus;
   final VoidCallback onRefresh;
+  final VoidCallback onToggleFinished;
   final VoidCallback onLogPlaytime;
   final VoidCallback onEdit;
 
@@ -551,6 +602,7 @@ class _ProgressCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final summaryOnly = game.achievements.isEmpty && game.summaryTotal > 0;
+    final isFinished = game.status == GameStatus.completed;
     return NoviumCard(
       padding: const EdgeInsets.all(15),
       borderRadius: 14,
@@ -571,7 +623,7 @@ class _ProgressCard extends StatelessWidget {
                     Text(
                       game.totalAchievements == 0
                           ? 'No achievements tracked yet'
-                          : '${game.unlockedAchievements} of ${game.totalAchievements} unlocked${game.isPerfect ? ' · Perfect' : ''}',
+                          : '${game.unlockedAchievements} of ${game.totalAchievements} unlocked${game.isPerfect ? ' · Perfect' : (isFinished ? ' · Finished' : '')}',
                       style: context.texts.bodySmall?.copyWith(
                         color: palette.textSecondary,
                         fontSize: 12,
@@ -633,12 +685,23 @@ class _ProgressCard extends StatelessWidget {
                   onPressed: syncing ? null : onRefresh,
                 ),
               NoviumButton(
+                label: isFinished ? 'Finished' : 'Mark finished',
+                icon: isFinished
+                    ? Icons.check_circle_rounded
+                    : Icons.check_circle_outline_rounded,
+                compact: true,
+                variant: isFinished
+                    ? NoviumButtonVariant.secondary
+                    : (canRefresh
+                          ? NoviumButtonVariant.secondary
+                          : NoviumButtonVariant.primary),
+                onPressed: onToggleFinished,
+              ),
+              NoviumButton(
                 label: 'Log playtime',
                 icon: Icons.timer_outlined,
                 compact: true,
-                variant: canRefresh
-                    ? NoviumButtonVariant.secondary
-                    : NoviumButtonVariant.primary,
+                variant: NoviumButtonVariant.secondary,
                 onPressed: onLogPlaytime,
               ),
               NoviumButton(
@@ -674,32 +737,38 @@ class _FilterChip extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      onTap: onTap,
+      excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 38),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            decoration: BoxDecoration(
-              color: selected
-                  ? palette.accent.withValues(alpha: 0.16)
-                  : palette.surface,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
                 color: selected
-                    ? palette.accent.withValues(alpha: 0.5)
-                    : palette.border,
+                    ? palette.accent.withValues(alpha: 0.16)
+                    : palette.surface,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: selected
+                      ? palette.accent.withValues(alpha: 0.5)
+                      : palette.border,
+                ),
               ),
-            ),
-            child: Text(
-              label,
-              style: context.texts.labelMedium?.copyWith(
-                fontSize: 11.5,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? palette.textPrimary : palette.textSecondary,
+              child: Text(
+                label,
+                style: context.texts.labelMedium?.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? palette.textPrimary : palette.textSecondary,
+                ),
               ),
             ),
           ),

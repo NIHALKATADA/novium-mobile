@@ -787,4 +787,158 @@ void main() {
       expect(decoded.games[1].coverUrl, isNull);
     },
   );
+
+  test(
+    'desktop snapshot merge reconciles finished status, achievement icons/rarity, and desktop stats parity',
+    () async {
+      final store = AppStore(
+        storage: MemoryKeyValueStore(),
+        steam: SteamService(client: _steamMock()),
+      );
+      await store.init();
+
+      // Seed an existing cached mobile library where Spider-Man is wrongly
+      // marked as 'playing' and lacks achievement icons/rarity.
+      await store.addGame(
+        Game(
+          id: 'desktop_spider_man',
+          title: 'Spider-Man Remastered',
+          platform: GamePlatform.steam,
+          status: GameStatus.playing,
+          playtimeMinutes: 0,
+          addedAt: DateTime.utc(2026, 12, 1),
+          updatedAt: DateTime.utc(2026, 12, 20),
+          achievements: const [
+            Achievement(id: 'a1', name: 'Story', unlocked: true),
+            Achievement(id: 'a2', name: 'Secret', unlocked: false),
+          ],
+        ),
+      );
+      await store.addGame(
+        Game(
+          id: 'desktop_phantom_blade_zero',
+          title: 'Phantom Blade Zero',
+          platform: GamePlatform.steam,
+          status: GameStatus.playing,
+          playtimeMinutes: 1436,
+          addedAt: DateTime.utc(2026, 12, 20),
+          updatedAt: DateTime.utc(2026, 12, 26),
+          lastPlayedAt: DateTime.utc(2026, 12, 26),
+          achievements: const [
+            Achievement(id: 'p1', name: 'One', unlocked: true),
+            Achievement(id: 'p2', name: 'Two', unlocked: false),
+          ],
+        ),
+      );
+
+      // Sync a desktop snapshot marking Spider-Man finished and enriching
+      // achievement icons, rarity percentages, and developer metadata.
+      final firstSync = jsonEncode({
+        'app': 'Novium',
+        'schema': 'novium.sync.v1',
+        'version': 1,
+        'finishedGameIds': ['desktop_spider_man'],
+        'games': [
+          {
+            'id': 'desktop_spider_man',
+            'title': 'Spider-Man Remastered',
+            'platform': 'steam',
+            'status': 'completed',
+            'finished': true,
+            'playtimeMinutes': 0,
+            'developer': 'Insomniac Games',
+            'updatedAt': '2026-12-28T10:00:00.000Z',
+            'achievements': [
+              {
+                'id': 'a1',
+                'name': 'Story',
+                'unlocked': true,
+                'rarityPercent': 74.2,
+                'iconUrl':
+                    'https://shared.fastly.steamstatic.com/community_assets/images/apps/1817070/abc.jpg',
+              },
+              {
+                'id': 'a2',
+                'name': 'Secret',
+                'unlocked': false,
+                'rarityPercent': 3.5,
+                'hidden': true,
+              },
+            ],
+          },
+          {
+            'id': 'desktop_phantom_blade_zero',
+            'title': 'Phantom Blade Zero',
+            'platform': 'steam',
+            'status': 'playing',
+            'finished': false,
+            'playtimeMinutes': 1436,
+            'lastPlayedAt': '2026-12-28T09:00:00.000Z',
+            'updatedAt': '2026-12-28T09:00:00.000Z',
+            'achievements': [
+              {'id': 'p1', 'name': 'One', 'unlocked': true, 'rarityPercent': 95.5},
+              {'id': 'p2', 'name': 'Two', 'unlocked': false, 'rarityPercent': 12.0},
+            ],
+          },
+        ],
+        'accounts': [],
+      });
+
+      await store.importSnapshotJson(firstSync, merge: true);
+      final spidey = store.gameById('desktop_spider_man')!;
+      expect(spidey.status, GameStatus.completed);
+      expect(spidey.isPerfect, isFalse);
+      expect(spidey.developer, 'Insomniac Games');
+      expect(spidey.achievements.first.rarityPercent, 74.2);
+      expect(
+        spidey.achievements.first.iconUrl,
+        'https://shared.fastly.steamstatic.com/community_assets/images/apps/1817070/abc.jpg',
+      );
+      expect(spidey.achievements.last.hidden, isTrue);
+
+      // Finished games are excluded from Continue playing, while PBZ leads.
+      expect(
+        store.continuePlaying.map((g) => g.id),
+        ['desktop_phantom_blade_zero'],
+      );
+      expect(store.completedGames, 1);
+      expect(store.perfectGames, 0);
+      expect(store.playedTrackedGamesCount, 1);
+      expect(store.playedAchievementCompletionPercent, 50);
+      expect(store.playedOrFinishedGamesCount, 2);
+      expect(store.finishedPlayedPercent, 50);
+
+      // Toggling a single achievement on a Finished (non-perfect) game does
+      // not wipe its Finished status.
+      await store.toggleAchievement('desktop_spider_man', 'a1');
+      expect(store.gameById('desktop_spider_man')!.status, GameStatus.completed);
+
+      // Unmarking finished on Desktop syncs back to 'playing' on Mobile.
+      final secondSync = jsonEncode({
+        'app': 'Novium',
+        'schema': 'novium.sync.v1',
+        'version': 1,
+        'finishedGameIds': [],
+        'games': [
+          {
+            'id': 'desktop_spider_man',
+            'title': 'Spider-Man Remastered',
+            'platform': 'steam',
+            'status': 'playing',
+            'finished': false,
+            'playtimeMinutes': 0,
+            'updatedAt': '2026-12-28T11:00:00.000Z',
+            'achievements': [
+              {'id': 'a1', 'name': 'Story', 'unlocked': true},
+              {'id': 'a2', 'name': 'Secret', 'unlocked': false},
+            ],
+          },
+        ],
+        'accounts': [],
+      });
+      await store.importSnapshotJson(secondSync, merge: true);
+      expect(store.gameById('desktop_spider_man')!.status, GameStatus.playing);
+      expect(store.completedGames, 0);
+    },
+  );
 }

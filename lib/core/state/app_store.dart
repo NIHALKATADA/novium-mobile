@@ -110,6 +110,10 @@ class AppStore extends ChangeNotifier {
   int _cachedCompletedGames = 0;
   int _cachedPerfectGames = 0;
   int _cachedTotalPlaytimeMinutes = 0;
+  double _cachedPlayedCompletionSum = 0;
+  int _cachedPlayedTrackedGames = 0;
+  int _cachedPlayedOrFinishedGames = 0;
+  int _cachedFinishedPlayedGames = 0;
   Map<GamePlatform, int> _cachedPlatformCounts = const {};
   List<Game> _cachedContinuePlaying = const [];
   List<Game> _cachedAlmostComplete = const [];
@@ -133,6 +137,10 @@ class AppStore extends ChangeNotifier {
     var completed = 0;
     var perfect = 0;
     var playtime = 0;
+    var playedCompletionSum = 0.0;
+    var playedTracked = 0;
+    var playedOrFinished = 0;
+    var finishedPlayed = 0;
     final counts = <GamePlatform, int>{};
     final continueList = <Game>[];
     final almostList = <Game>[];
@@ -141,14 +149,29 @@ class AppStore extends ChangeNotifier {
     for (final game in _games) {
       totalAch += game.totalAchievements;
       unlockedAch += game.unlockedAchievements;
-      if (game.status == GameStatus.completed || game.isPerfect) completed++;
+      final isFinished = game.status == GameStatus.completed || game.isPerfect;
+      if (isFinished) completed++;
       if (game.isPerfect) perfect++;
       playtime += game.playtimeMinutes;
       counts[game.platform] = (counts[game.platform] ?? 0) + 1;
 
-      if (game.status == GameStatus.playing ||
-          game.lastPlayedAt != null ||
-          (game.playtimeMinutes > 0 && game.status != GameStatus.completed)) {
+      final hasPlaytime = game.playtimeMinutes > 0;
+      if (hasPlaytime && game.totalAchievements > 0) {
+        playedCompletionSum += (game.completionRatio * 100).clamp(0.0, 100.0);
+        playedTracked++;
+      }
+      if (hasPlaytime || isFinished) {
+        playedOrFinished++;
+        if (isFinished) finishedPlayed++;
+      }
+
+      final isActiveUnfinished =
+          game.status != GameStatus.completed &&
+          game.status != GameStatus.dropped;
+      if (isActiveUnfinished &&
+          (game.status == GameStatus.playing ||
+              game.lastPlayedAt != null ||
+              game.playtimeMinutes > 0)) {
         continueList.add(game);
       }
       final pct = game.completionPercent;
@@ -175,6 +198,10 @@ class AppStore extends ChangeNotifier {
       }
       final byPlaytime = b.playtimeMinutes.compareTo(a.playtimeMinutes);
       if (byPlaytime != 0) return byPlaytime;
+      final byUnlocked = b.unlockedAchievements.compareTo(
+        a.unlockedAchievements,
+      );
+      if (byUnlocked != 0) return byUnlocked;
       final byUpdated = b.updatedAt.compareTo(a.updatedAt);
       if (byUpdated != 0) return byUpdated;
       return b.completionPercent.compareTo(a.completionPercent);
@@ -183,9 +210,17 @@ class AppStore extends ChangeNotifier {
       (a, b) => b.completionPercent.compareTo(a.completionPercent),
     );
     unlocks.sort((a, b) {
-      final aDate = a.achievement.unlockedAt ?? a.game.updatedAt;
-      final bDate = b.achievement.unlockedAt ?? b.game.updatedAt;
-      return bDate.compareTo(aDate);
+      final aAt = a.achievement.unlockedAt;
+      final bAt = b.achievement.unlockedAt;
+      if (aAt != null && bAt != null) {
+        final byAt = bAt.compareTo(aAt);
+        if (byAt != 0) return byAt;
+      } else if (aAt != null) {
+        return -1;
+      } else if (bAt != null) {
+        return 1;
+      }
+      return b.game.updatedAt.compareTo(a.game.updatedAt);
     });
 
     _cachedTotalAchievements = totalAch;
@@ -193,6 +228,10 @@ class AppStore extends ChangeNotifier {
     _cachedCompletedGames = completed;
     _cachedPerfectGames = perfect;
     _cachedTotalPlaytimeMinutes = playtime;
+    _cachedPlayedCompletionSum = playedCompletionSum;
+    _cachedPlayedTrackedGames = playedTracked;
+    _cachedPlayedOrFinishedGames = playedOrFinished;
+    _cachedFinishedPlayedGames = finishedPlayed;
     _cachedPlatformCounts = Map.unmodifiable(counts);
     _cachedContinuePlaying = List.unmodifiable(continueList);
     _cachedAlmostComplete = List.unmodifiable(almostList);
@@ -276,6 +315,35 @@ class AppStore extends ChangeNotifier {
       : (unlockedAchievements / totalAchievements).clamp(0.0, 1.0);
 
   int get overallCompletionPercent => (overallCompletion * 100).round();
+
+  int get playedTrackedGamesCount {
+    _ensureDerivedCache();
+    return _cachedPlayedTrackedGames;
+  }
+
+  /// Average achievement completion ratio across games with tracked playtime,
+  /// matching desktop Novium's "Played Ach." metric.
+  double get playedAchievementCompletion {
+    _ensureDerivedCache();
+    if (_cachedPlayedTrackedGames <= 0) return overallCompletion;
+    return (_cachedPlayedCompletionSum / _cachedPlayedTrackedGames / 100.0)
+        .clamp(0.0, 1.0);
+  }
+
+  int get playedAchievementCompletionPercent =>
+      (playedAchievementCompletion * 100).round();
+
+  int get playedOrFinishedGamesCount {
+    _ensureDerivedCache();
+    return _cachedPlayedOrFinishedGames;
+  }
+
+  int get finishedPlayedPercent {
+    _ensureDerivedCache();
+    if (_cachedPlayedOrFinishedGames <= 0) return 0;
+    return ((_cachedFinishedPlayedGames / _cachedPlayedOrFinishedGames) * 100)
+        .round();
+  }
 
   int get completedGames {
     _ensureDerivedCache();
@@ -470,6 +538,22 @@ class AppStore extends ChangeNotifier {
     await _saveGames();
   }
 
+  Future<bool> toggleGameFinished(String gameId) async {
+    final index = _games.indexWhere((game) => game.id == gameId);
+    if (index < 0) return false;
+    final game = _games[index];
+    final nextFinished = game.status != GameStatus.completed;
+    final nextStatus = nextFinished
+        ? GameStatus.completed
+        : ((game.playtimeMinutes > 0 ||
+                  game.unlockedAchievements > 0 ||
+                  game.lastPlayedAt != null)
+              ? GameStatus.playing
+              : GameStatus.backlog);
+    await setGameStatus(gameId, nextStatus);
+    return nextFinished;
+  }
+
   Future<void> setGameRating(String gameId, double? rating) async {
     final index = _games.indexWhere((game) => game.id == gameId);
     if (index < 0) return;
@@ -517,12 +601,13 @@ class AppStore extends ChangeNotifier {
         unlockedAt: unlocked ? now : null,
       );
     }).toList();
+    final wasPerfect = game.isPerfect;
     final allUnlocked =
         achievements.isNotEmpty && achievements.every((a) => a.unlocked);
     var status = game.status;
     if (allUnlocked && status != GameStatus.completed) {
       status = GameStatus.completed;
-    } else if (!allUnlocked && status == GameStatus.completed) {
+    } else if (wasPerfect && !allUnlocked && status == GameStatus.completed) {
       status = GameStatus.playing;
     }
     final next = [..._games];
@@ -1174,6 +1259,7 @@ class AppStore extends ChangeNotifier {
     bool preserveExistingTitle = true,
     bool preferExistingPlatform = true,
     bool allowCoverReplacement = false,
+    bool syncStatusFromIncoming = false,
   }) {
     final achievements = _mergeAchievements(
       existing.achievements,
@@ -1186,9 +1272,22 @@ class AppStore extends ChangeNotifier {
     final summaryUnlocked = hasAchievements
         ? achievements.where((achievement) => achievement.unlocked).length
         : math.max(existing.summaryUnlocked, incoming.summaryUnlocked);
+    final isNowPerfect =
+        hasAchievements && achievements.every((achievement) => achievement.unlocked);
     var status = existing.status;
-    if (hasAchievements &&
-        achievements.every((achievement) => achievement.unlocked) &&
+    if (syncStatusFromIncoming) {
+      if (incoming.status == GameStatus.completed) {
+        status = GameStatus.completed;
+      } else if (existing.status == GameStatus.completed &&
+          !incoming.isPerfect &&
+          !isNowPerfect) {
+        status = incoming.status;
+      } else if (existing.status == GameStatus.backlog &&
+          incoming.status == GameStatus.playing) {
+        status = GameStatus.playing;
+      }
+    }
+    if (isNowPerfect &&
         status != GameStatus.completed &&
         status != GameStatus.dropped &&
         status != GameStatus.onHold) {
@@ -1303,6 +1402,11 @@ class AppStore extends ChangeNotifier {
     }
     if (incomingTrim.startsWith('data:image/') &&
         !existingTrim.startsWith('data:image/')) {
+      return incomingTrim;
+    }
+    if (allowTimestampReplacement &&
+        incomingTrim.startsWith('data:image/') &&
+        !existingUpdatedAt.isAfter(incomingUpdatedAt)) {
       return incomingTrim;
     }
     if (isSteamHeader(existingTrim) && !isSteamHeader(incomingTrim)) {
@@ -1432,8 +1536,22 @@ class AppStore extends ChangeNotifier {
             preserveExistingTitle: false,
             preferExistingPlatform: false,
             allowCoverReplacement: true,
+            syncStatusFromIncoming: true,
           );
           gamesUpdated++;
+        }
+      }
+      if (decoded.finishedGameIds.isNotEmpty) {
+        final finishedSet = decoded.finishedGameIds
+            .map((id) => id.trim().toLowerCase())
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        for (var i = 0; i < workingGames.length; i++) {
+          final game = workingGames[i];
+          if (finishedSet.contains(game.id.trim().toLowerCase()) &&
+              game.status != GameStatus.completed) {
+            workingGames[i] = game.copyWith(status: GameStatus.completed);
+          }
         }
       }
       _setGames(workingGames);
@@ -1621,6 +1739,12 @@ class AppStore extends ChangeNotifier {
   String _libraryFingerprint() {
     final buf = StringBuffer('g:${_games.length}|a:${_accounts.length}');
     for (final game in _games) {
+      final iconCount = game.achievements
+          .where((a) => a.iconUrl != null && a.iconUrl!.isNotEmpty)
+          .length;
+      final rarityCount = game.achievements
+          .where((a) => a.rarityPercent != null)
+          .length;
       buf
         ..write('|')
         ..write(game.id)
@@ -1636,6 +1760,14 @@ class AppStore extends ChangeNotifier {
         ..write(game.unlockedAchievements)
         ..write('/')
         ..write(game.totalAchievements)
+        ..write(':i')
+        ..write(iconCount)
+        ..write(':r')
+        ..write(rarityCount)
+        ..write(':c')
+        ..write(game.coverUrl?.length ?? 0)
+        ..write(':d')
+        ..write(game.developer)
         ..write(':')
         ..write(game.updatedAt.millisecondsSinceEpoch);
     }

@@ -399,16 +399,22 @@ class _OverviewCard extends StatelessWidget {
     final totalGames = store.totalGames;
     final unlocked = store.unlockedAchievements;
     final totalAchievements = store.totalAchievements;
-    final percent = store.overallCompletionPercent;
-    final completion = store.overallCompletion;
+    final hasPlayedMetric = store.playedTrackedGamesCount > 0;
+    final headlineLabel = hasPlayedMetric
+        ? 'Played completion'
+        : 'Overall completion';
+    final percent = hasPlayedMetric
+        ? store.playedAchievementCompletionPercent
+        : store.overallCompletionPercent;
+    final completion = hasPlayedMetric
+        ? store.playedAchievementCompletion
+        : store.overallCompletion;
     final completedGames = store.completedGames;
     final perfectGames = store.perfectGames;
-    final hours = store.totalPlaytimeHours;
-    final hoursText = hours >= 100
-        ? '${hours.round()}h'
-        : (hours >= 10
-              ? '${hours.toStringAsFixed(0)}h'
-              : '${hours.toStringAsFixed(1)}h');
+    final totalMinutes = store.totalPlaytimeMinutes;
+    final hoursText = totalMinutes <= 0
+        ? '0h'
+        : formatPlaytime(totalMinutes, compact: true);
 
     return NoviumCard(
       padding: const EdgeInsets.all(16),
@@ -419,7 +425,7 @@ class _OverviewCard extends StatelessWidget {
           Semantics(
             button: true,
             label:
-                'Overall completion $percent percent, $unlocked of $totalAchievements achievements unlocked. Tap to view per-game breakdown',
+                '$headlineLabel $percent percent, $unlocked of $totalAchievements achievements unlocked. Tap to view per-game breakdown',
             onTap: () => _openStatsBreakdown(
               context,
               store,
@@ -450,7 +456,7 @@ class _OverviewCard extends StatelessWidget {
                                 children: [
                                   Flexible(
                                     child: Text(
-                                      'Overall completion',
+                                      headlineLabel,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: context.texts.labelMedium
@@ -511,7 +517,9 @@ class _OverviewCard extends StatelessWidget {
                               Text(
                                 totalAchievements == 0
                                     ? 'Sync or add games'
-                                    : 'achievements unlocked',
+                                    : (hasPlayedMetric
+                                          ? 'unlocked · ${store.overallCompletionPercent}% overall'
+                                          : 'achievements unlocked'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: context.texts.bodySmall?.copyWith(
@@ -717,15 +725,22 @@ class _StatsBreakdownSheetState extends State<_StatsBreakdownSheet> {
             if (byUnlocked != 0) return byUnlocked;
             return b.completionPercent.compareTo(a.completionPercent);
           });
+        final playedAvg = widget.store.playedTrackedGamesCount > 0
+            ? ' · ${widget.store.playedAchievementCompletionPercent}% played avg'
+            : '';
         subtitle = totalAch == 0
             ? 'No achievements tracked yet.'
-            : '$totalUnlocked of $totalAch unlocked across ${items.length} game${items.length == 1 ? '' : 's'}';
+            : '$totalUnlocked of $totalAch unlocked$playedAvg';
       case _StatsTab.finished:
         items = games
             .where((g) => g.status == GameStatus.completed || g.isPerfect)
             .toList()
           ..sort((a, b) => b.completionPercent.compareTo(a.completionPercent));
-        subtitle = '${items.length} finished game${items.length == 1 ? '' : 's'}';
+        final playedRatio = widget.store.playedOrFinishedGamesCount > 0
+            ? ' · ${widget.store.finishedPlayedPercent}% of played'
+            : '';
+        subtitle =
+            '${items.length} finished game${items.length == 1 ? '' : 's'}$playedRatio';
       case _StatsTab.perfect:
         items = games.where((g) => g.isPerfect).toList()
           ..sort((a, b) => b.totalAchievements.compareTo(a.totalAchievements));
@@ -916,6 +931,9 @@ class _BreakdownGameRow extends StatelessWidget {
         barRatio = game.completionRatio;
     }
 
+    final isFinishedRow =
+        tab == _StatsTab.finished || game.isPerfect;
+
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
@@ -956,12 +974,20 @@ class _BreakdownGameRow extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (isFinishedRow) ...[
+                        Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: palette.success,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
                       Text(
                         primaryMetric,
                         style: context.texts.titleSmall?.copyWith(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: game.isPerfect
+                          color: isFinishedRow
                               ? palette.success
                               : palette.textPrimary,
                           fontFeatures: const [FontFeature.tabularFigures()],
@@ -984,7 +1010,7 @@ class _BreakdownGameRow extends StatelessWidget {
                   GameProgressBar(
                     value: barRatio,
                     height: 3.5,
-                    colors: game.isPerfect ? [palette.success] : null,
+                    colors: isFinishedRow ? [palette.success] : null,
                   ),
                 ],
               ),

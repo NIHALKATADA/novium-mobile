@@ -17,12 +17,14 @@ class SnapshotImportData {
     required this.games,
     required this.accounts,
     this.blacklistedGameIds = const [],
+    this.finishedGameIds = const [],
     this.warnings = const [],
   });
 
   final List<Game> games;
   final List<Account> accounts;
   final List<String> blacklistedGameIds;
+  final List<String> finishedGameIds;
   final List<String> warnings;
 }
 
@@ -63,6 +65,10 @@ class SnapshotCodec {
           .toList(),
       if (blacklistedGameIds.isNotEmpty)
         'blacklistedGameIds': blacklistedGameIds,
+      'finishedGameIds': sortedGames
+          .where((g) => g.status == GameStatus.completed)
+          .map((g) => g.id)
+          .toList(),
       'desktop': _buildDesktopBlock(sortedGames),
     };
     return const JsonEncoder.withIndent('  ').convert(snapshot);
@@ -123,6 +129,10 @@ class SnapshotCodec {
       'configs': configs,
       'achievementCaches': achievementCaches,
       'playtimeTotals': playtimeTotals,
+      'finishedGames': games
+          .where((g) => g.status == GameStatus.completed)
+          .map((g) => g.title)
+          .toList(),
       'dashboardSummary': {'entries': summaryEntries},
     };
   }
@@ -187,10 +197,34 @@ class SnapshotCodec {
           if (blacklistedGameIds.length >= maxGames) break;
         }
       }
+      final rawFinished = root['finishedGameIds'];
+      final finishedGameIds = <String>[];
+      final seenFinished = <String>{};
+      if (rawFinished is List) {
+        for (final item in rawFinished) {
+          final id = item.toString().trim();
+          if (id.isEmpty || !seenFinished.add(id)) continue;
+          finishedGameIds.add(id);
+          if (finishedGameIds.length >= maxGames) break;
+        }
+      }
+      final finishedIdSet = finishedGameIds
+          .map((id) => id.toLowerCase())
+          .toSet();
+      final resolvedGames = finishedIdSet.isEmpty
+          ? games.items
+          : games.items
+                .map(
+                  (g) => finishedIdSet.contains(g.id.trim().toLowerCase())
+                      ? g.copyWith(status: GameStatus.completed)
+                      : g,
+                )
+                .toList();
       return SnapshotImportData(
-        games: games.items,
+        games: resolvedGames,
         accounts: accounts.items,
         blacklistedGameIds: blacklistedGameIds,
+        finishedGameIds: finishedGameIds,
         warnings: [...games.warnings, ...accounts.warnings],
       );
     }
@@ -423,6 +457,16 @@ class SnapshotCodec {
       return achievements;
     }
 
+    final rawFinishedNames =
+        root['finishedGames'] ?? root['finished_games'] ?? const [];
+    final finishedTitleKeys = <String>{};
+    if (rawFinishedNames is List) {
+      for (final entry in rawFinishedNames) {
+        final key = normalizeTitleKey(entry.toString());
+        if (key.isNotEmpty) finishedTitleKeys.add(key);
+      }
+    }
+
     final gamesByKey = <String, Game>{};
 
     void addFromConfig(
@@ -446,9 +490,14 @@ class SnapshotCodec {
       final updatedAt = summary == null
           ? addedAt ?? DateTime.now().toUtc()
           : parseDate(pickValue(summary, ['updated', 'updatedAt']));
+      final rawNameKey = normalizeTitleKey(pickString(config, ['name']));
+      final isFinished =
+          pickBool(config, ['finished', 'isFinished']) ||
+          finishedTitleKeys.contains(titleKey) ||
+          (rawNameKey.isNotEmpty && finishedTitleKeys.contains(rawNameKey));
       final cacheKeys = <String>{
         titleKey,
-        normalizeTitleKey(pickString(config, ['name'])),
+        rawNameKey,
       }..removeWhere((key) => key.isEmpty);
       final cacheMap = _findCacheFor(caches, cacheKeys, appId);
       final achievements = parseCache(cacheMap);
@@ -467,7 +516,10 @@ class SnapshotCodec {
         title: title,
         platform: platform,
         platformDetail: pickString(config, ['platform_detail', 'consoleName']),
-        status: achievements.isNotEmpty && achievements.every((a) => a.unlocked)
+        status:
+            isFinished ||
+                (achievements.isNotEmpty &&
+                    achievements.every((a) => a.unlocked))
             ? GameStatus.completed
             : (summaryUnlocked > 0 || (playtimeByTitle[title] ?? 0) > 0
                   ? GameStatus.playing
@@ -535,9 +587,13 @@ class SnapshotCodec {
           id: 'desktop_${titleKey.replaceAll(' ', '_')}',
           title: title,
           platform: platform,
-          status: total > 0 && unlocked >= total
+          status:
+              finishedTitleKeys.contains(titleKey) ||
+                  (total > 0 && unlocked >= total)
               ? GameStatus.completed
-              : GameStatus.backlog,
+              : (unlocked > 0 || (playtimeByTitle[title] ?? 0) > 0
+                    ? GameStatus.playing
+                    : GameStatus.backlog),
           playtimeMinutes: playtimeByTitle[title] ?? 0,
           addedAt: updated,
           updatedAt: updated,

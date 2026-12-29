@@ -8,14 +8,14 @@ import 'novium_card.dart';
 import 'platform_badge.dart';
 import 'pressable_scale.dart';
 
-String formatPlaytime(int minutes) {
+String formatPlaytime(int minutes, {bool compact = false}) {
   if (minutes <= 0) return 'Not played';
   if (minutes < 60) return '${minutes}m';
-  final hours = minutes / 60.0;
-  if (hours >= 100) return '${hours.round()}h';
-  if (hours >= 10) return '${hours.toStringAsFixed(0)}h';
   final whole = minutes ~/ 60;
   final rem = minutes % 60;
+  if (compact && whole >= 100) {
+    return '${(minutes / 60.0).round()}h';
+  }
   return rem == 0 ? '${whole}h' : '${whole}h ${rem}m';
 }
 
@@ -25,7 +25,7 @@ String formatGameMeta(Game game) {
     parts.add('${game.unlockedAchievements}/${game.totalAchievements}');
   }
   if (game.playtimeMinutes > 0) {
-    parts.add(formatPlaytime(game.playtimeMinutes));
+    parts.add(formatPlaytime(game.playtimeMinutes, compact: true));
   }
   if (parts.isEmpty) {
     return game.status.label;
@@ -194,6 +194,41 @@ class _PosterFrame extends StatelessWidget {
               ),
             ),
           ),
+          if (game.status == GameStatus.completed && !game.isPerfect)
+            Positioned(
+              left: 7,
+              bottom: 7,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: palette.success.withValues(alpha: 0.52),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.check_rounded,
+                      size: 10.5,
+                      color: palette.success,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      'Finished',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: palette.success,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -219,7 +254,7 @@ class GameGridCard extends StatelessWidget {
       onTap: onTap,
       scale: 0.972,
       semanticsLabel:
-          '${game.title}, ${game.completionPercent} percent complete',
+          '${game.title}, ${game.completionPercent} percent complete${game.status == GameStatus.completed ? ', finished' : ''}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -288,7 +323,8 @@ class GameShelfCard extends StatelessWidget {
     return PressableScale(
       onTap: onTap,
       scale: 0.972,
-      semanticsLabel: game.title,
+      semanticsLabel:
+          '${game.title}${game.status == GameStatus.completed ? ', finished' : ''}',
       child: SizedBox(
         width: width,
         child: Column(
