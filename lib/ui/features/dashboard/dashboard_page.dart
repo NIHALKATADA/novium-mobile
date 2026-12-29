@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/game.dart';
@@ -672,10 +673,8 @@ Future<void> _openStatsBreakdown(
   AppStore store, {
   required _StatsTab initialTab,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
+  return showNoviumSheet<void>(
+    context,
     builder: (context) => _StatsBreakdownSheet(
       store: store,
       initialTab: initialTab,
@@ -754,76 +753,104 @@ class _StatsBreakdownSheetState extends State<_StatsBreakdownSheet> {
         subtitle = '${items.length} 100% perfected game${items.length == 1 ? '' : 's'}';
     }
 
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return NoviumSheet(
       title: 'Library breakdown',
       subtitle: subtitle,
-      heightFactor: 0.82,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _BreakdownChip(
-                  label: 'Playtime',
-                  selected: _tab == _StatsTab.playtime,
-                  onTap: () => setState(() => _tab = _StatsTab.playtime),
-                ),
-                const SizedBox(width: 8),
-                _BreakdownChip(
-                  label: 'Achievements',
-                  selected: _tab == _StatsTab.achievements,
-                  onTap: () => setState(() => _tab = _StatsTab.achievements),
-                ),
-                const SizedBox(width: 8),
-                _BreakdownChip(
-                  label: 'Finished',
-                  selected: _tab == _StatsTab.finished,
-                  onTap: () => setState(() => _tab = _StatsTab.finished),
-                ),
-                const SizedBox(width: 8),
-                _BreakdownChip(
-                  label: 'Perfect',
-                  selected: _tab == _StatsTab.perfect,
-                  onTap: () => setState(() => _tab = _StatsTab.perfect),
-                ),
-              ],
+      heightFactor: 0.84,
+      scrollableBody: false,
+      pinnedHeader: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
+          children: [
+            _BreakdownChip(
+              label: 'Playtime',
+              selected: _tab == _StatsTab.playtime,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _tab = _StatsTab.playtime);
+              },
             ),
-          ),
-          const SizedBox(height: 14),
-          if (items.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 28),
-              child: Text(
-                'No games in this category yet.',
-                textAlign: TextAlign.center,
-                style: context.texts.bodyMedium?.copyWith(
-                  color: palette.textMuted,
+            const SizedBox(width: 8),
+            _BreakdownChip(
+              label: 'Achievements',
+              selected: _tab == _StatsTab.achievements,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _tab = _StatsTab.achievements);
+              },
+            ),
+            const SizedBox(width: 8),
+            _BreakdownChip(
+              label: 'Finished',
+              selected: _tab == _StatsTab.finished,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _tab = _StatsTab.finished);
+              },
+            ),
+            const SizedBox(width: 8),
+            _BreakdownChip(
+              label: 'Perfect',
+              selected: _tab == _StatsTab.perfect,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _tab = _StatsTab.perfect);
+              },
+            ),
+          ],
+        ),
+      ),
+      child: items.isEmpty
+          ? Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(24, 24, 24, bottomInset + 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.bar_chart_rounded,
+                      size: 30,
+                      color: palette.textMuted.withValues(alpha: 0.6),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'No games in this category yet.',
+                      textAlign: TextAlign.center,
+                      style: context.texts.bodyMedium?.copyWith(
+                        color: palette.textMuted,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )
-          else
-            for (var i = 0; i < items.length; i++) ...[
-              _BreakdownGameRow(
-                game: items[i],
-                tab: _tab,
-                totalPlaytime: totalPlaytime,
-                totalUnlocked: totalUnlocked,
-                onTap: () {
-                  final gameId = items[i].id;
-                  Navigator.of(context).pop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => GameDetailPage(gameId: gameId),
-                    ),
-                  );
-                },
-              ),
-              if (i < items.length - 1) const SizedBox(height: 8),
-            ],
-        ],
-      ),
+          : ListView.separated(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset + 20),
+              physics: const BouncingScrollPhysics(),
+              itemCount: items.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final game = items[index];
+                return _BreakdownGameRow(
+                  rank: index + 1,
+                  game: game,
+                  tab: _tab,
+                  totalPlaytime: totalPlaytime,
+                  totalUnlocked: totalUnlocked,
+                  onTap: () {
+                    final gameId = game.id;
+                    Navigator.of(context).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => GameDetailPage(gameId: gameId),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
     );
   }
 }
@@ -848,33 +875,32 @@ class _BreakdownChip extends StatelessWidget {
       label: label,
       onTap: onTap,
       excludeSemantics: true,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: selected
-                    ? palette.accent.withValues(alpha: 0.14)
-                    : palette.surfaceHigh,
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(
-                  color: selected
-                      ? palette.accent.withValues(alpha: 0.5)
-                      : palette.border,
-                ),
-              ),
-              child: Text(
-                label,
-                style: context.texts.labelMedium?.copyWith(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected ? palette.textPrimary : palette.textSecondary,
+      child: Material(
+        color: selected ? palette.accent : palette.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color: selected ? palette.accent : palette.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 38, minWidth: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  label,
+                  style: context.texts.labelMedium?.copyWith(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: selected
+                        ? inkOn(palette.accent)
+                        : palette.textSecondary,
+                  ),
                 ),
               ),
             ),
@@ -887,6 +913,7 @@ class _BreakdownChip extends StatelessWidget {
 
 class _BreakdownGameRow extends StatelessWidget {
   const _BreakdownGameRow({
+    required this.rank,
     required this.game,
     required this.tab,
     required this.totalPlaytime,
@@ -894,6 +921,7 @@ class _BreakdownGameRow extends StatelessWidget {
     required this.onTap,
   });
 
+  final int rank;
   final Game game;
   final _StatsTab tab;
   final int totalPlaytime;
@@ -941,88 +969,113 @@ class _BreakdownGameRow extends StatelessWidget {
     final isFinishedRow =
         tab == _StatsTab.finished || game.isPerfect;
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: palette.surfaceHigh.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: palette.border),
-        ),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 38,
-              height: 54,
-              child: GameCover(
-                game: game,
-                borderRadius: 7,
-                variant: GameCoverVariant.poster,
-              ),
-            ),
-            const SizedBox(width: 11),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          game.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.texts.titleSmall?.copyWith(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (isFinishedRow) ...[
-                        Icon(
-                          Icons.check_rounded,
-                          size: 13,
-                          color: palette.success,
-                        ),
-                        const SizedBox(width: 3),
-                      ],
-                      Text(
-                        primaryMetric,
-                        style: context.texts.titleSmall?.copyWith(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: isFinishedRow
-                              ? palette.success
-                              : palette.textPrimary,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    shareText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.texts.bodySmall?.copyWith(
+    return RepaintBoundary(
+      child: Material(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 22,
+                  child: Text(
+                    '$rank',
+                    textAlign: TextAlign.center,
+                    style: context.texts.labelSmall?.copyWith(
                       fontSize: 11.5,
-                      color: palette.textMuted,
+                      fontWeight: FontWeight.w600,
+                      color: rank <= 3
+                          ? palette.textPrimary
+                          : palette.textMuted,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                  const SizedBox(height: 7),
-                  GameProgressBar(
-                    value: barRatio,
-                    height: 3.5,
-                    colors: isFinishedRow ? [palette.success] : null,
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 38,
+                  height: 54,
+                  child: GameCover(
+                    game: game,
+                    borderRadius: 6,
+                    variant: GameCoverVariant.poster,
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              game.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.texts.titleSmall?.copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (isFinishedRow) ...[
+                            Icon(
+                              Icons.check_rounded,
+                              size: 13,
+                              color: palette.success,
+                            ),
+                            const SizedBox(width: 3),
+                          ],
+                          Text(
+                            primaryMetric,
+                            style: context.texts.titleSmall?.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: isFinishedRow
+                                  ? palette.success
+                                  : palette.textPrimary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        shareText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.texts.bodySmall?.copyWith(
+                          fontSize: 11.5,
+                          color: palette.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      GameProgressBar(
+                        value: barRatio,
+                        height: 3,
+                        colors: isFinishedRow ? [palette.success] : null,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: palette.textMuted.withValues(alpha: 0.7),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

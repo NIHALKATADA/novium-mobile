@@ -387,4 +387,51 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'settings offers Remove demo library after loading demo games without erasing user games',
+    (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final store = await _buildStore();
+      await store.addGame(
+        Game(
+          id: 'user_real_1',
+          title: 'My Real Game',
+          platform: GamePlatform.steam,
+          status: GameStatus.playing,
+          addedAt: DateTime.utc(2026, 12, 29),
+          updatedAt: DateTime.utc(2026, 12, 29),
+        ),
+      );
+      expect(store.hasDemoGames, isFalse);
+
+      await tester.pumpWidget(NoviumApp(store: store));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-settings')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Load demo library'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Load demo library'));
+      await tester.pumpAndSettle();
+
+      expect(store.hasDemoGames, isTrue);
+      expect(find.text('Remove demo library'), findsOneWidget);
+      expect(find.text('Load demo library'), findsNothing);
+
+      await tester.tap(find.text('Remove demo library'));
+      await tester.pumpAndSettle();
+
+      expect(store.hasDemoGames, isFalse);
+      expect(store.totalGames, 1);
+      expect(store.games.single.title, 'My Real Game');
+      expect(find.text('Load demo library'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    },
+  );
 }

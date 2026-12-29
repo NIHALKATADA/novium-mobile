@@ -2300,6 +2300,11 @@ class AppStore extends ChangeNotifier {
   // Demo data / reset
   // ---------------------------------------------------------------------------
 
+  int get demoGamesCount =>
+      _games.where((game) => game.id.startsWith('demo_')).length;
+
+  bool get hasDemoGames => _games.any((game) => game.id.startsWith('demo_'));
+
   Future<void> loadDemoData() async {
     final now = DateTime.now().toUtc();
     final demo = _buildDemoGames(now);
@@ -2315,6 +2320,24 @@ class AppStore extends ChangeNotifier {
     _setGames(next);
     notifyListeners();
     await _saveGames();
+  }
+
+  /// Removes only bundled `demo_*` sample games, keeping all synced/manual games
+  /// untouched. Returns the number of demo games removed.
+  Future<int> removeDemoData() async {
+    final before = _games.length;
+    final remaining = _games
+        .where((game) => !game.id.startsWith('demo_'))
+        .toList();
+    final removed = before - remaining.length;
+    if (removed == 0) return 0;
+    _setGames(remaining);
+    notifyListeners();
+    await _saveGames();
+    if (mediaCache.isSupported) {
+      unawaited(mediaCache.pruneUnreferencedMedia(_activeMediaRefs()));
+    }
+    return removed;
   }
 
   Future<void> clearLibrary() async {

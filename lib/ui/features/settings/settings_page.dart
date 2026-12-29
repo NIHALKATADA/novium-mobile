@@ -238,21 +238,41 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                         ],
                         Divider(color: palette.border, height: 1),
-                        NoviumActionTile(
-                          icon: Icons.sports_esports_outlined,
-                          title: 'Load demo library',
-                          subtitle: 'Add a sample collection to explore the UI',
-                          onTap: () async {
-                            await store.loadDemoData();
-                            if (context.mounted) {
-                              showNoviumToast(
-                                context,
-                                'Demo library loaded.',
-                                success: true,
-                              );
-                            }
-                          },
-                        ),
+                        if (store.hasDemoGames)
+                          NoviumActionTile(
+                            icon: Icons.cleaning_services_rounded,
+                            title: 'Remove demo library',
+                            subtitle:
+                                'Remove ${store.demoGamesCount} sample game${store.demoGamesCount == 1 ? '' : 's'} without touching your library',
+                            onTap: () async {
+                              final removed = await store.removeDemoData();
+                              await _refreshCacheStats();
+                              if (context.mounted && removed > 0) {
+                                showNoviumToast(
+                                  context,
+                                  'Removed $removed demo game${removed == 1 ? '' : 's'}.',
+                                  success: true,
+                                );
+                              }
+                            },
+                          )
+                        else
+                          NoviumActionTile(
+                            icon: Icons.sports_esports_outlined,
+                            title: 'Load demo library',
+                            subtitle:
+                                'Add a sample collection to explore the UI',
+                            onTap: () async {
+                              await store.loadDemoData();
+                              if (context.mounted) {
+                                showNoviumToast(
+                                  context,
+                                  'Demo library loaded.',
+                                  success: true,
+                                );
+                              }
+                            },
+                          ),
                         Divider(color: palette.border, height: 1),
                         NoviumActionTile(
                           icon: Icons.delete_sweep_outlined,

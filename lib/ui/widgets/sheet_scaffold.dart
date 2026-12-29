@@ -31,17 +31,21 @@ class NoviumSheet extends StatelessWidget {
     required this.title,
     required this.child,
     this.subtitle,
+    this.pinnedHeader,
     this.footer,
     this.heightFactor = 0.9,
     this.showClose = true,
+    this.scrollableBody = true,
   });
 
   final String title;
   final String? subtitle;
+  final Widget? pinnedHeader;
   final Widget child;
   final Widget? footer;
   final double heightFactor;
   final bool showClose;
+  final bool scrollableBody;
 
   @override
   Widget build(BuildContext context) {
@@ -52,82 +56,104 @@ class NoviumSheet extends StatelessWidget {
       padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
       child: Container(
         height: height.clamp(260.0, media.size.height * 0.94),
+        // Top-only 1px curved rim highlight without side/bottom screen borders.
+        padding: const EdgeInsets.only(top: 1),
         decoration: BoxDecoration(
-          color: palette.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border.all(
-            color: palette.borderStrong.withValues(alpha: 0.65),
-          ),
+          color: palette.borderStrong.withValues(alpha: 0.75),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.55),
-              blurRadius: 40,
-              offset: const Offset(0, -10),
+              color: Colors.black.withValues(alpha: 0.6),
+              blurRadius: 32,
+              offset: const Offset(0, -8),
             ),
           ],
         ),
-        child: Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 42,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 14, 14, 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, style: context.texts.headlineSmall),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            subtitle!,
-                            style: context.texts.bodySmall?.copyWith(
-                              color: palette.textMuted,
-                              height: 1.35,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(23)),
+          child: Material(
+            color: palette.bgAccent,
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(999),
                   ),
-                  if (showClose)
-                    CircleIconButton(
-                      icon: Icons.close_rounded,
-                      tooltip: 'Close',
-                      onTap: () => Navigator.of(context).maybePop(),
-                      size: 38,
-                      iconSize: 18,
-                    ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(22, 4, 22, 20),
-                physics: const BouncingScrollPhysics(),
-                child: child,
-              ),
-            ),
-            if (footer != null)
-              Container(
-                padding: const EdgeInsets.fromLTRB(22, 12, 22, 16),
-                decoration: BoxDecoration(
-                  color: palette.surface,
-                  border: Border(top: BorderSide(color: palette.border)),
                 ),
-                child: SafeArea(top: false, child: footer!),
-              ),
-          ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 12, 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title, style: context.texts.headlineSmall),
+                            if (subtitle != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.texts.bodySmall?.copyWith(
+                                  color: palette.textMuted,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (showClose)
+                        CircleIconButton(
+                          icon: Icons.close_rounded,
+                          tooltip: 'Close',
+                          onTap: () => Navigator.of(context).maybePop(),
+                          size: 36,
+                          iconSize: 18,
+                        ),
+                    ],
+                  ),
+                ),
+                if (pinnedHeader != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: pinnedHeader!,
+                  ),
+                Divider(color: palette.border, height: 1),
+                Expanded(
+                  child: scrollableBody
+                      ? SingleChildScrollView(
+                          padding: EdgeInsets.fromLTRB(
+                            18,
+                            14,
+                            18,
+                            footer == null
+                                ? media.padding.bottom + 20
+                                : 20,
+                          ),
+                          physics: const BouncingScrollPhysics(),
+                          child: child,
+                        )
+                      : child,
+                ),
+                if (footer != null)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+                    decoration: BoxDecoration(
+                      color: palette.bgAccent,
+                      border: Border(top: BorderSide(color: palette.border)),
+                    ),
+                    child: SafeArea(top: false, child: footer!),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
