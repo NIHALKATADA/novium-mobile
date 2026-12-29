@@ -1,3 +1,6 @@
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -9,8 +12,64 @@ import 'ui/widgets/page_heading.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _installErrorBoundaries();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   _applySystemBars(const Color(0xFF08080C));
   await _bootstrapApp();
+}
+
+void _installErrorBoundaries() {
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    debugPrint('Novium FlutterError: ${details.exceptionAsString()}');
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    debugPrint('Novium uncaught async error: $error\n$stack');
+    return true;
+  };
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return Material(
+      color: const Color(0xFF08080C),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.warning_amber_rounded,
+                color: Color(0xFFF59E0B),
+                size: 32,
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Something went wrong rendering this view.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Color(0xFFF4F4F7),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (kDebugMode) ...[
+                const SizedBox(height: 6),
+                Text(
+                  details.exceptionAsString(),
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFF9494A8),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  };
 }
 
 void _applySystemBars(Color navigationBarColor) {
@@ -18,7 +77,8 @@ void _applySystemBars(Color navigationBarColor) {
     SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: navigationBarColor,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarContrastEnforced: false,
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );

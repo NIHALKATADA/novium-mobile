@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/state/app_store.dart';
@@ -18,7 +21,6 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
-  final PageController _pageController = PageController();
   AppStore? _store;
   bool _scheduledInitialDriveSync = false;
   int _index = 0;
@@ -46,34 +48,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _store?.syncFromDriveSilently();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      unawaited(_store?.flushPendingSaves());
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _pageController.dispose();
     super.dispose();
   }
 
   void _goTo(int index) {
     if (index == _index) return;
-    final previous = _index;
+    HapticFeedback.selectionClick();
     setState(() => _index = index);
-    if (!_pageController.hasClients) return;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    if (reduceMotion || (index - previous).abs() > 1) {
-      _pageController.jumpToPage(index);
-      return;
-    }
-    _pageController.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-    );
   }
 
   Future<void> _openAdd() async {
+    HapticFeedback.lightImpact();
     await showAddEditGameSheet(context);
   }
 
@@ -83,44 +78,48 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= 900;
 
-    final pages = [
-      DashboardPage(onNavigate: _goTo),
-      const LibraryPage(),
-      const AccountPage(),
-      const SettingsPage(),
-    ];
-
-    final pageView = PageView(
-      controller: _pageController,
-      physics: const NeverScrollableScrollPhysics(),
-      onPageChanged: (value) {
-        if (value != _index) setState(() => _index = value);
-      },
-      children: pages,
+    // IndexedStack preserves scroll positions, Library filters, and search
+    // queries across tab switches instead of disposing distant PageView pages.
+    final tabBody = IndexedStack(
+      index: _index,
+      children: [
+        RepaintBoundary(child: DashboardPage(onNavigate: _goTo)),
+        const RepaintBoundary(child: LibraryPage()),
+        const RepaintBoundary(child: AccountPage()),
+        const RepaintBoundary(child: SettingsPage()),
+      ],
     );
 
-    if (wide) {
-      return Scaffold(
-        backgroundColor: palette.bg,
-        body: SafeArea(
-          child: Row(
-            children: [
-              _SideRail(index: _index, onSelect: _goTo, onAdd: _openAdd),
-              Expanded(child: pageView),
-            ],
-          ),
-        ),
-      );
-    }
+    final scaffold = wide
+        ? Scaffold(
+            backgroundColor: palette.bg,
+            body: SafeArea(
+              child: Row(
+                children: [
+                  _SideRail(index: _index, onSelect: _goTo, onAdd: _openAdd),
+                  Expanded(child: tabBody),
+                ],
+              ),
+            ),
+          )
+        : Scaffold(
+            backgroundColor: palette.bg,
+            body: tabBody,
+            bottomNavigationBar: _BottomNav(
+              index: _index,
+              onSelect: _goTo,
+              onAdd: _openAdd,
+            ),
+          );
 
-    return Scaffold(
-      backgroundColor: palette.bg,
-      body: pageView,
-      bottomNavigationBar: _BottomNav(
-        index: _index,
-        onSelect: _goTo,
-        onAdd: _openAdd,
-      ),
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _index != 0) {
+          _goTo(0);
+        }
+      },
+      child: scaffold,
     );
   }
 }
@@ -335,45 +334,48 @@ class _SideRail extends StatelessWidget {
         color: palette.bgAccent,
         border: Border(right: BorderSide(color: palette.border)),
       ),
-      child: Column(
-        children: [
-          const SizedBox(height: 16),
-          const BrandMark(size: 32),
-          const SizedBox(height: 24),
-          _RailItem(
-            key: const ValueKey('nav-home'),
-            icon: Icons.home_rounded,
-            label: 'Home',
-            selected: index == 0,
-            onTap: () => onSelect(0),
-          ),
-          const SizedBox(height: 6),
-          _RailItem(
-            key: const ValueKey('nav-library'),
-            icon: Icons.grid_view_rounded,
-            label: 'Library',
-            selected: index == 1,
-            onTap: () => onSelect(1),
-          ),
-          const SizedBox(height: 14),
-          _AddNavButton(key: const ValueKey('nav-add'), onTap: onAdd),
-          const SizedBox(height: 14),
-          _RailItem(
-            key: const ValueKey('nav-account'),
-            icon: Icons.cloud_done_rounded,
-            label: 'Account',
-            selected: index == 2,
-            onTap: () => onSelect(2),
-          ),
-          const SizedBox(height: 6),
-          _RailItem(
-            key: const ValueKey('nav-settings'),
-            icon: Icons.tune_rounded,
-            label: 'Settings',
-            selected: index == 3,
-            onTap: () => onSelect(3),
-          ),
-        ],
+      child: SingleChildScrollView(
+        child: Column(
+          children: [
+            const SizedBox(height: 16),
+            const BrandMark(size: 32),
+            const SizedBox(height: 24),
+            _RailItem(
+              key: const ValueKey('nav-home'),
+              icon: Icons.home_rounded,
+              label: 'Home',
+              selected: index == 0,
+              onTap: () => onSelect(0),
+            ),
+            const SizedBox(height: 6),
+            _RailItem(
+              key: const ValueKey('nav-library'),
+              icon: Icons.grid_view_rounded,
+              label: 'Library',
+              selected: index == 1,
+              onTap: () => onSelect(1),
+            ),
+            const SizedBox(height: 14),
+            _AddNavButton(key: const ValueKey('nav-add'), onTap: onAdd),
+            const SizedBox(height: 14),
+            _RailItem(
+              key: const ValueKey('nav-account'),
+              icon: Icons.cloud_done_rounded,
+              label: 'Account',
+              selected: index == 2,
+              onTap: () => onSelect(2),
+            ),
+            const SizedBox(height: 6),
+            _RailItem(
+              key: const ValueKey('nav-settings'),
+              icon: Icons.tune_rounded,
+              label: 'Settings',
+              selected: index == 3,
+              onTap: () => onSelect(3),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
       ),
     );
   }

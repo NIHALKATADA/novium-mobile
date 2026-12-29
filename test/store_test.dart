@@ -289,8 +289,10 @@ void main() {
     'syncs a Steam account, updates achievements and is idempotent',
     () async {
       final storage = MemoryKeyValueStore();
+      final secrets = MemorySecretStore();
       final store = AppStore(
         storage: storage,
+        secretStore: secrets,
         steam: SteamService(client: _steamMock()),
       );
       await store.init();
@@ -330,6 +332,7 @@ void main() {
 
       final reloaded = AppStore(
         storage: storage,
+        secretStore: secrets,
         steam: SteamService(client: _steamMock()),
       );
       await reloaded.init();
@@ -939,6 +942,111 @@ void main() {
       await store.importSnapshotJson(secondSync, merge: true);
       expect(store.gameById('desktop_spider_man')!.status, GameStatus.playing);
       expect(store.completedGames, 0);
+    },
+  );
+
+  test(
+    'SecretStore keeps API credentials out of persisted accounts JSON and migrates legacy secrets',
+    () async {
+      final storage = MemoryKeyValueStore();
+      final secrets = MemorySecretStore();
+      // Seed legacy plaintext credential in accounts JSON.
+      await storage.write(
+        'novium.accounts.v1',
+        jsonEncode([
+          {
+            'id': 'steam_legacy',
+            'provider': 'steam',
+            'externalId': '76561198000000000',
+            'credential': 'super-secret-steam-key',
+          },
+        ]),
+      );
+
+      final store = AppStore(storage: storage, secretStore: secrets);
+      await store.init();
+      expect(
+        store.accountById('steam_legacy')!.credential,
+        'super-secret-steam-key',
+      );
+      // Persisted JSON must now have empty credential while SecretStore holds it.
+      final persistedRaw = await storage.read('novium.accounts.v1');
+      expect(persistedRaw, isNotNull);
+      expect(persistedRaw!, isNot(contains('super-secret-steam-key')));
+      expect(
+        await secrets.readSecret('novium.cred.steam_legacy'),
+        'super-secret-steam-key',
+      );
+    },
+  );
+
+  test(
+    'timestamped two-way status merge preserves newer mobile Finished edits and 401 surfaces driveNeedsReconnect',
+    () async {
+      final drive = GoogleDriveService(
+        client: MockClient((_) async => http.Response('Unauthorized', 401)),
+        authHeadersProvider: ({required bool interactive}) async {
+          throw DriveSyncException('Session expired', statusCode: 401);
+        },
+      );
+      final store = AppStore(
+        storage: MemoryKeyValueStore(),
+        drive: drive,
+      );
+      await store.init();
+      await store.updateSettings(
+        store.settings.copyWith(
+          driveEmail: 'player@gmail.com',
+          driveServerClientId: 'test-server-client',
+          lastDriveRemoteFingerprint: 'file1|1000|50|abc',
+        ),
+      );
+      await store.addGame(
+        Game(
+          id: 'desktop_pbz',
+          title: 'Phantom Blade Zero',
+          platform: GamePlatform.steam,
+          status: GameStatus.playing,
+          addedAt: DateTime.utc(2026, 12, 1),
+          updatedAt: DateTime.utc(2026, 12, 20),
+        ),
+      );
+
+      // User marks PBZ finished on Mobile right now (newer statusUpdatedAt).
+      await store.toggleGameFinished('desktop_pbz');
+      expect(store.gameById('desktop_pbz')!.status, GameStatus.completed);
+      expect(store.gameById('desktop_pbz')!.statusUpdatedAt, isNotNull);
+
+      // An older Desktop snapshot saying 'playing' must NOT clobber Mobile's newer Finished edit.
+      final staleDesktop = jsonEncode({
+        'app': 'Novium',
+        'schema': 'novium.sync.v1',
+        'version': 1,
+        'games': [
+          {
+            'id': 'desktop_pbz',
+            'title': 'Phantom Blade Zero',
+            'platform': 'steam',
+            'status': 'playing',
+            'finished': false,
+            'updatedAt': '2026-12-25T10:00:00.000Z',
+          },
+        ],
+        'accounts': [],
+      });
+      await store.importSnapshotJson(staleDesktop, merge: true);
+      expect(store.gameById('desktop_pbz')!.status, GameStatus.completed);
+
+      // Silent pull hitting 401 sets driveNeedsReconnect cleanly.
+      await store.syncFromDriveSilently(force: true);
+      expect(store.driveNeedsReconnect, isTrue);
+      expect(store.settings.lastDriveSyncMessage, contains('expired'));
+
+      // clearLibrary preserves lastDriveRemoteFingerprint when Drive is connected
+      // so the next silent pull does not undo the user's clear.
+      await store.clearLibrary();
+      expect(store.games, isEmpty);
+      expect(store.settings.lastDriveRemoteFingerprint, 'file1|1000|50|abc');
     },
   );
 }

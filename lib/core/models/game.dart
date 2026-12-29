@@ -221,6 +221,8 @@ class Game {
     required this.addedAt,
     required this.updatedAt,
     this.lastPlayedAt,
+    this.statusUpdatedAt,
+    this.notesUpdatedAt,
     this.sourceAccountId,
     this.sourceGameId,
     this.developer = '',
@@ -244,6 +246,8 @@ class Game {
   final DateTime addedAt;
   final DateTime updatedAt;
   final DateTime? lastPlayedAt;
+  final DateTime? statusUpdatedAt;
+  final DateTime? notesUpdatedAt;
 
   /// Links this game back to an imported account and that service's game id.
   final String? sourceAccountId;
@@ -300,6 +304,8 @@ class Game {
     DateTime? addedAt,
     DateTime? updatedAt,
     Object? lastPlayedAt = _unset,
+    Object? statusUpdatedAt = _unset,
+    Object? notesUpdatedAt = _unset,
     Object? sourceAccountId = _unset,
     Object? sourceGameId = _unset,
     String? developer,
@@ -325,6 +331,12 @@ class Game {
       lastPlayedAt: identical(lastPlayedAt, _unset)
           ? this.lastPlayedAt
           : lastPlayedAt as DateTime?,
+      statusUpdatedAt: identical(statusUpdatedAt, _unset)
+          ? this.statusUpdatedAt
+          : statusUpdatedAt as DateTime?,
+      notesUpdatedAt: identical(notesUpdatedAt, _unset)
+          ? this.notesUpdatedAt
+          : notesUpdatedAt as DateTime?,
       sourceAccountId: identical(sourceAccountId, _unset)
           ? this.sourceAccountId
           : sourceAccountId as String?,
@@ -354,6 +366,9 @@ class Game {
       'addedAt': dateToJson(addedAt),
       'updatedAt': dateToJson(updatedAt),
       if (lastPlayedAt != null) 'lastPlayedAt': dateToJson(lastPlayedAt),
+      if (statusUpdatedAt != null)
+        'statusUpdatedAt': dateToJson(statusUpdatedAt),
+      if (notesUpdatedAt != null) 'notesUpdatedAt': dateToJson(notesUpdatedAt),
       if (sourceAccountId != null) 'sourceAccountId': sourceAccountId,
       if (sourceGameId != null) 'sourceGameId': sourceGameId,
       if (developer.isNotEmpty) 'developer': developer,
@@ -489,6 +504,12 @@ class Game {
           'last_played_at',
           'mostRecentAwardedDate',
         ]),
+      ),
+      statusUpdatedAt: parseDate(
+        pickValue(json, ['statusUpdatedAt', 'status_updated_at']),
+      ),
+      notesUpdatedAt: parseDate(
+        pickValue(json, ['notesUpdatedAt', 'notes_updated_at']),
       ),
       sourceAccountId: rawSourceAccountId == null || rawSourceAccountId.isEmpty
           ? null

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -6,9 +7,11 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/game.dart';
+import '../../core/services/media_cache_service.dart';
 import '../../core/theme/novium_theme.dart';
 import '../../core/theme/platform_style.dart';
 import '../../core/utils/json_utils.dart';
+import 'local_file_image.dart';
 
 final LinkedHashMap<String, Uint8List> _decodedDataUriCache =
     LinkedHashMap<String, Uint8List>();
@@ -87,7 +90,8 @@ List<_CoverCandidate> _buildCandidates(Game game, GameCoverVariant variant) {
   final steamAppId = _extractSteamAppId(game);
 
   if (variant == GameCoverVariant.hero) {
-    if (rawUrl.startsWith('data:image/')) {
+    if (rawUrl.startsWith('data:image/') ||
+        rawUrl.startsWith(MediaCacheService.schemePrefix)) {
       add(rawUrl);
     }
     if (steamAppId != null) {
@@ -190,7 +194,33 @@ class _GameCoverState extends State<GameCover> {
       final currentIndex = _index;
       final cacheWidth = widget.variant == GameCoverVariant.hero ? 960 : 480;
 
-      if (candidate.url.startsWith('data:image/')) {
+      if (candidate.url.startsWith(MediaCacheService.schemePrefix)) {
+        final localPath = MediaCacheService.instance.resolveMediaFilePath(
+          candidate.url,
+        );
+        final fileWidget = localPath == null
+            ? null
+            : buildLocalFileImage(
+                path: localPath,
+                key: ValueKey(candidate.url),
+                fit: BoxFit.cover,
+                alignment: Alignment.center,
+                width: double.infinity,
+                height: double.infinity,
+                cacheWidth: cacheWidth,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, _, _) {
+                  _advanceCandidate(currentIndex);
+                  return fallback;
+                },
+              );
+        if (fileWidget == null) {
+          _advanceCandidate(currentIndex);
+          child = fallback;
+        } else {
+          child = fileWidget;
+        }
+      } else if (candidate.url.startsWith('data:image/')) {
         final bytes = decodeDataUriBytes(candidate.url);
         if (bytes == null) {
           _advanceCandidate(currentIndex);
@@ -223,27 +253,57 @@ class _GameCoverState extends State<GameCover> {
           onError: () => _advanceCandidate(currentIndex),
         );
       } else {
-        child = Image.network(
+        final cachedPath = MediaCacheService.instance.resolveCachedNetworkPath(
           candidate.url,
-          key: ValueKey(candidate.url),
-          fit: BoxFit.cover,
-          alignment: Alignment.center,
-          width: double.infinity,
-          height: double.infinity,
-          cacheWidth: cacheWidth,
-          filterQuality: FilterQuality.medium,
-          errorBuilder: (_, _, _) {
-            _advanceCandidate(currentIndex);
-            return fallback;
-          },
-          frameBuilder: (context, img, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded) return img;
-            return AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              child: frame == null ? fallback : img,
-            );
-          },
         );
+        final cachedWidget = cachedPath == null
+            ? null
+            : buildLocalFileImage(
+                path: cachedPath,
+                key: ValueKey(cachedPath),
+                fit: BoxFit.cover,
+                alignment: Alignment.center,
+                width: double.infinity,
+                height: double.infinity,
+                cacheWidth: cacheWidth,
+                filterQuality: FilterQuality.medium,
+                errorBuilder: (_, _, _) {
+                  _advanceCandidate(currentIndex);
+                  return fallback;
+                },
+              );
+        if (cachedWidget != null) {
+          child = cachedWidget;
+        } else {
+          if (MediaCacheService.instance.isSupported) {
+            unawaited(
+              MediaCacheService.instance.fetchAndCacheNetworkImage(
+                candidate.url,
+              ),
+            );
+          }
+          child = Image.network(
+            candidate.url,
+            key: ValueKey(candidate.url),
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+            width: double.infinity,
+            height: double.infinity,
+            cacheWidth: cacheWidth,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) {
+              _advanceCandidate(currentIndex);
+              return fallback;
+            },
+            frameBuilder: (context, img, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded) return img;
+              return AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: frame == null ? fallback : img,
+              );
+            },
+          );
+        }
       }
     }
 

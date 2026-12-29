@@ -155,9 +155,17 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    await store.disconnectDrive();
-    if (!mounted) return;
-    showNoviumToast(context, 'Disconnected from Google Drive.');
+    setState(() => _busy = true);
+    try {
+      await store.disconnectDrive();
+      if (!mounted) return;
+      showNoviumToast(context, 'Disconnected from Google Drive.');
+    } catch (error) {
+      if (!mounted) return;
+      showNoviumToast(context, store.describeError(error), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -166,16 +174,28 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
     final palette = context.palette;
     final settings = store.settings;
     final connected = store.driveConnected;
+    final needsReconnect = store.driveNeedsReconnect;
+    final configured = store.isDriveConfigured;
     final isAccount = widget.variant == GoogleDrivePanelVariant.account;
-    final statusColor = connected ? palette.success : palette.accent;
+    final statusColor = needsReconnect
+        ? palette.warning
+        : (connected ? palette.success : palette.accent);
     final lastSyncAt = settings.lastDriveSyncAt;
+    final lowerMsg = settings.lastDriveSyncMessage.toLowerCase();
+    final msgIsError =
+        needsReconnect ||
+        lowerMsg.contains('failed') ||
+        lowerMsg.contains('expired') ||
+        lowerMsg.contains('could not');
 
     return NoviumCard(
       padding: const EdgeInsets.all(15),
       borderRadius: 14,
-      borderColor: connected
-          ? palette.success.withValues(alpha: 0.25)
-          : palette.border,
+      borderColor: needsReconnect
+          ? palette.warning.withValues(alpha: 0.45)
+          : (connected
+                ? palette.success.withValues(alpha: 0.25)
+                : palette.border),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -185,19 +205,27 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: connected
-                      ? palette.success.withValues(alpha: 0.12)
-                      : palette.surfaceHigh,
+                  color: needsReconnect
+                      ? palette.warning.withValues(alpha: 0.14)
+                      : (connected
+                            ? palette.success.withValues(alpha: 0.12)
+                            : palette.surfaceHigh),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: connected
-                        ? palette.success.withValues(alpha: 0.3)
-                        : palette.border,
+                    color: needsReconnect
+                        ? palette.warning.withValues(alpha: 0.4)
+                        : (connected
+                              ? palette.success.withValues(alpha: 0.3)
+                              : palette.border),
                   ),
                 ),
                 child: Icon(
-                  connected ? Icons.cloud_done_rounded : Icons.cloud_outlined,
-                  color: connected ? statusColor : palette.accent,
+                  needsReconnect
+                      ? Icons.sync_problem_rounded
+                      : (connected
+                            ? Icons.cloud_done_rounded
+                            : Icons.cloud_outlined),
+                  color: statusColor,
                   size: 20,
                 ),
               ),
@@ -223,20 +251,26 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: connected
-                                ? palette.success.withValues(alpha: 0.12)
-                                : palette.surfaceHigh,
+                            color: needsReconnect
+                                ? palette.warning.withValues(alpha: 0.14)
+                                : (connected
+                                      ? palette.success.withValues(alpha: 0.12)
+                                      : palette.surfaceHigh),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            connected ? 'Connected' : 'Not connected',
+                            needsReconnect
+                                ? 'Reconnect needed'
+                                : (connected ? 'Connected' : 'Not connected'),
                             style: TextStyle(
                               fontFamily: 'Inter',
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: connected
-                                  ? palette.success
-                                  : palette.textMuted,
+                              color: needsReconnect
+                                  ? palette.warning
+                                  : (connected
+                                        ? palette.success
+                                        : palette.textMuted),
                             ),
                           ),
                         ),
@@ -268,9 +302,15 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
-                color: palette.surfaceHigh,
+                color: msgIsError
+                    ? palette.warning.withValues(alpha: 0.08)
+                    : palette.surfaceHigh,
                 borderRadius: BorderRadius.circular(9),
-                border: Border.all(color: palette.border),
+                border: Border.all(
+                  color: msgIsError
+                      ? palette.warning.withValues(alpha: 0.35)
+                      : palette.border,
+                ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -278,9 +318,11 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                   Padding(
                     padding: const EdgeInsets.only(top: 1),
                     child: Icon(
-                      Icons.sync_rounded,
+                      msgIsError
+                          ? Icons.warning_amber_rounded
+                          : Icons.sync_rounded,
                       size: 13.5,
-                      color: palette.textMuted,
+                      color: msgIsError ? palette.warning : palette.textMuted,
                     ),
                   ),
                   const SizedBox(width: 7),
@@ -291,12 +333,14 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                         Text(
                           settings.lastDriveSyncMessage,
                           style: context.texts.bodySmall?.copyWith(
-                            color: palette.textSecondary,
+                            color: msgIsError
+                                ? palette.textPrimary
+                                : palette.textSecondary,
                             fontSize: 11.5,
                             height: 1.3,
                           ),
                         ),
-                        if (isAccount && connected && lastSyncAt != null)
+                        if (connected && lastSyncAt != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Text(
@@ -320,11 +364,15 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
               children: [
                 Expanded(
                   child: NoviumButton(
-                    label: 'Sync now',
-                    icon: Icons.cloud_upload_outlined,
+                    label: needsReconnect ? 'Reconnect' : 'Sync now',
+                    icon: needsReconnect
+                        ? Icons.login_rounded
+                        : Icons.cloud_upload_outlined,
                     compact: true,
                     loading: _busy,
-                    onPressed: _busy ? null : _pushDrive,
+                    onPressed: _busy
+                        ? null
+                        : (needsReconnect ? _connectDrive : _pushDrive),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -333,6 +381,7 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
                     label: 'Restore',
                     icon: Icons.cloud_download_outlined,
                     compact: true,
+                    loading: _busy,
                     variant: NoviumButtonVariant.secondary,
                     onPressed: _busy ? null : _pullDrive,
                   ),
@@ -361,6 +410,16 @@ class _GoogleDrivePanelState extends State<GoogleDrivePanel> {
               loading: _busy,
               onPressed: _busy ? null : _connectDrive,
             ),
+            if (!configured) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Cloud sync requires a release build with Google OAuth configured.',
+                style: context.texts.bodySmall?.copyWith(
+                  color: palette.warning,
+                  fontSize: 11,
+                ),
+              ),
+            ],
             const SizedBox(height: 9),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,

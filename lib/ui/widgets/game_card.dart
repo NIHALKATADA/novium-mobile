@@ -250,56 +250,58 @@ class GameGridCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return PressableScale(
-      onTap: onTap,
-      scale: 0.972,
-      semanticsLabel:
-          '${game.title}, ${game.completionPercent} percent complete${game.status == GameStatus.completed ? ', finished' : ''}',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: _PosterFrame(
-              game: game,
-              borderRadius: 11,
-              heroTag: heroTag,
+    return RepaintBoundary(
+      child: PressableScale(
+        onTap: onTap,
+        scale: 0.972,
+        semanticsLabel:
+            '${game.title}, ${game.completionPercent} percent complete${game.status == GameStatus.completed ? ', finished' : ''}',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _PosterFrame(
+                game: game,
+                borderRadius: 11,
+                heroTag: heroTag,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            game.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: context.texts.titleSmall?.copyWith(
-              fontSize: 12.5,
-              height: 1.28,
-              fontWeight: FontWeight.w600,
+            const SizedBox(height: 8),
+            Text(
+              game.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: context.texts.titleSmall?.copyWith(
+                fontSize: 12.5,
+                height: 1.28,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  formatGameMeta(game),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.texts.bodySmall?.copyWith(
-                    fontSize: 11,
-                    color: palette.textMuted,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    formatGameMeta(game),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.texts.bodySmall?.copyWith(
+                      fontSize: 11,
+                      color: palette.textMuted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          GameProgressBar(
-            value: game.completionRatio,
-            height: 3,
-            colors: game.isPerfect ? [palette.success] : null,
-          ),
-        ],
+              ],
+            ),
+            const SizedBox(height: 6),
+            GameProgressBar(
+              value: game.completionRatio,
+              height: 3,
+              colors: game.isPerfect ? [palette.success] : null,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -320,48 +322,50 @@ class GameShelfCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return PressableScale(
-      onTap: onTap,
-      scale: 0.972,
-      semanticsLabel:
-          '${game.title}${game.status == GameStatus.completed ? ', finished' : ''}',
-      child: SizedBox(
-        width: width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 2 / 3,
-              child: _PosterFrame(game: game, borderRadius: 11),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              game.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.texts.titleSmall?.copyWith(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
+    return RepaintBoundary(
+      child: PressableScale(
+        onTap: onTap,
+        scale: 0.972,
+        semanticsLabel:
+            '${game.title}${game.status == GameStatus.completed ? ', finished' : ''}',
+        child: SizedBox(
+          width: width,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: 2 / 3,
+                child: _PosterFrame(game: game, borderRadius: 11),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              formatGameMeta(game),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.texts.bodySmall?.copyWith(
-                fontSize: 11,
-                color: palette.textMuted,
-                fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(height: 8),
+              Text(
+                game.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.texts.titleSmall?.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            GameProgressBar(
-              value: game.completionRatio,
-              height: 3,
-              colors: game.isPerfect ? [palette.success] : null,
-            ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                formatGameMeta(game),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.texts.bodySmall?.copyWith(
+                  fontSize: 11,
+                  color: palette.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 6),
+              GameProgressBar(
+                value: game.completionRatio,
+                height: 3,
+                colors: game.isPerfect ? [palette.success] : null,
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'core/state/app_store.dart';
 import 'core/state/store_scope.dart';
 import 'core/theme/novium_theme.dart';
+import 'ui/features/game/game_detail_page.dart';
 import 'ui/features/shell/home_shell.dart';
 import 'ui/widgets/page_heading.dart';
 
@@ -16,14 +17,13 @@ class NoviumApp extends StatefulWidget {
   State<NoviumApp> createState() => _NoviumAppState();
 }
 
-class _NoviumAppState extends State<NoviumApp> with WidgetsBindingObserver {
+class _NoviumAppState extends State<NoviumApp> {
   late String _accentId;
   late bool _oledBlack;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _accentId = widget.store.settings.accentId;
     _oledBlack = widget.store.settings.oledBlack;
     widget.store.addListener(_onStoreChanged);
@@ -43,13 +43,7 @@ class _NoviumAppState extends State<NoviumApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     widget.store.removeListener(_onStoreChanged);
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
-  }
-
-  @override
-  void didChangePlatformBrightness() {
-    _applySystemBars();
   }
 
   void _onStoreChanged() {
@@ -64,15 +58,12 @@ class _NoviumAppState extends State<NoviumApp> with WidgetsBindingObserver {
   }
 
   void _applySystemBars() {
-    final palette = NoviumPalette.forTheme(
-      accent: accentPaletteById(_accentId),
-      oledBlack: _oledBlack,
-    );
     SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
+      const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
-        systemNavigationBarColor: palette.bg,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
         systemNavigationBarIconBrightness: Brightness.light,
       ),
     );
@@ -92,11 +83,25 @@ class _NoviumAppState extends State<NoviumApp> with WidgetsBindingObserver {
         ),
         builder: (context, child) {
           final media = MediaQuery.of(context);
-          final scale = media.textScaler.scale(1).clamp(0.85, 2.0);
+          final rawScale = media.textScaler.scale(1);
+          final clamped = rawScale > 2.0 ? 2.0 : rawScale;
           return MediaQuery(
-            data: media.copyWith(textScaler: TextScaler.linear(scale)),
+            data: media.copyWith(textScaler: TextScaler.linear(clamped)),
             child: child ?? const SizedBox.shrink(),
           );
+        },
+        onGenerateRoute: (settings) {
+          final name = settings.name ?? '';
+          if (name.startsWith('/game/')) {
+            final gameId = Uri.decodeComponent(name.substring('/game/'.length));
+            if (gameId.isNotEmpty) {
+              return MaterialPageRoute<void>(
+                settings: settings,
+                builder: (_) => GameDetailPage(gameId: gameId),
+              );
+            }
+          }
+          return null;
         },
         home: const _RootGate(),
       ),

@@ -1,10 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/game.dart';
+import '../../../core/services/media_cache_service.dart';
 import '../../../core/state/store_scope.dart';
 import '../../../core/theme/novium_theme.dart';
 import '../../../core/theme/platform_style.dart';
+import '../../../core/utils/json_utils.dart';
 import '../../widgets/gradient_button.dart';
+import '../../widgets/novium_toast.dart';
 import '../../widgets/sheet_scaffold.dart';
 
 Future<String?> showAddEditGameSheet(BuildContext context, {Game? game}) {
@@ -74,7 +78,11 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
     );
     final existingCover = existing?.coverUrl ?? '';
     _coverUrlController = TextEditingController(
-      text: existingCover.startsWith('data:image/') ? '' : existingCover,
+      text:
+          (existingCover.startsWith('data:image/') ||
+              existingCover.startsWith(MediaCacheService.schemePrefix))
+          ? ''
+          : existingCover,
     );
     final hours = (existing?.playtimeMinutes ?? 0) / 60.0;
     _playtimeController = TextEditingController(
@@ -193,9 +201,12 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
 
     final enteredCover = _coverUrlController.text.trim();
     final existingCover = existing?.coverUrl ?? '';
+    final preserveLocalCover =
+        existingCover.startsWith('data:image/') ||
+        existingCover.startsWith(MediaCacheService.schemePrefix);
     final resolvedCover = enteredCover.isNotEmpty
         ? enteredCover
-        : (existingCover.startsWith('data:image/') ? existingCover : null);
+        : (preserveLocalCover ? existingCover : null);
 
     final Game game;
     if (existing != null) {
@@ -245,193 +256,293 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
     } catch (error) {
       if (mounted) {
         setState(() => _saving = false);
-        ScaffoldMessenger.maybeOf(context)
-            ?.showSnackBar(SnackBar(content: Text(store.describeError(error))));
+        showNoviumToast(context, store.describeError(error), error: true);
       }
+    }
+  }
+
+  bool get _hasUnsavedChanges {
+    final existing = widget.existing;
+    if (existing == null) {
+      return _titleController.text.trim().isNotEmpty ||
+          _coverUrlController.text.trim().isNotEmpty ||
+          _playtimeController.text.trim().isNotEmpty ||
+          _notesController.text.trim().isNotEmpty ||
+          _drafts.isNotEmpty;
+    }
+    return _titleController.text.trim() != existing.title ||
+        _platform != existing.platform ||
+        _status != existing.status ||
+        _notesController.text.trim() != existing.notes ||
+        _developerController.text.trim() != existing.developer ||
+        _tagsController.text.trim() != existing.tags.join(', ');
+  }
+
+  Future<void> _confirmDiscard() async {
+    if (_saving) return;
+    if (!_hasUnsavedChanges) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Discard changes?'),
+        content: Text(
+          'Your unsaved edits for this game will be lost.',
+          style: dialogContext.texts.bodyMedium,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep editing'),
+          ),
+          NoviumButton(
+            label: 'Discard',
+            compact: true,
+            variant: NoviumButtonVariant.danger,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) {
+      Navigator.of(context).pop();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return NoviumSheet(
-      title: _isEditing ? 'Edit game' : 'Add a game',
-      subtitle: _isEditing
-          ? 'Update details, progress or achievements.'
-          : 'Track a game manually or keep it ready for sync.',
-      footer: Row(
-        children: [
-          Expanded(
-            child: NoviumButton(
-              label: 'Cancel',
-              variant: NoviumButtonVariant.secondary,
-              onPressed: _saving
-                  ? null
-                  : () => Navigator.of(context).maybePop(),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            flex: 2,
-            child: NoviumButton(
-              label: _isEditing ? 'Save changes' : 'Add to library',
-              icon: Icons.check_rounded,
-              loading: _saving,
-              onPressed: _save,
-            ),
-          ),
-        ],
-      ),
-      child: Form(
-        key: _formKey,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final previewUrl = safeImageUrl(_coverUrlController.text.trim());
+    return PopScope(
+      canPop: !_hasUnsavedChanges && !_saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmDiscard();
+      },
+      child: NoviumSheet(
+        title: _isEditing ? 'Edit game' : 'Add a game',
+        subtitle: _isEditing
+            ? 'Update details, progress or achievements.'
+            : 'Track a game manually or keep it ready for sync.',
+        footer: Row(
           children: [
-            TextFormField(
-              controller: _titleController,
-              textInputAction: TextInputAction.next,
-              autofocus: !_isEditing,
-              decoration: const InputDecoration(
-                labelText: 'Title',
-                hintText: 'e.g. Elden Ring',
-                prefixIcon: Icon(Icons.videogame_asset_rounded),
+            Expanded(
+              child: NoviumButton(
+                label: 'Cancel',
+                variant: NoviumButtonVariant.secondary,
+                onPressed: _saving ? null : _confirmDiscard,
               ),
-              validator: (value) => (value == null || value.trim().isEmpty)
-                  ? 'Give this game a title.'
-                  : null,
             ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<GamePlatform>(
-              initialValue: _platform,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Platform',
-                prefixIcon: Icon(Icons.devices_other_rounded),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: NoviumButton(
+                label: _isEditing ? 'Save changes' : 'Add to library',
+                icon: Icons.check_rounded,
+                loading: _saving,
+                onPressed: _saving ? null : _save,
               ),
-              dropdownColor: palette.surfaceHigh,
-              borderRadius: BorderRadius.circular(16),
-              items: GamePlatform.values
-                  .map(
-                    (platform) => DropdownMenuItem(
-                      value: platform,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(platform.icon, size: 16, color: platform.color),
-                          const SizedBox(width: 8),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 220),
-                            child: Text(
-                              platform.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _titleController,
+                textInputAction: TextInputAction.next,
+                autofocus: !_isEditing,
+                decoration: const InputDecoration(
+                  labelText: 'Title',
+                  hintText: 'e.g. Elden Ring',
+                  prefixIcon: Icon(Icons.videogame_asset_rounded),
+                ),
+                validator: (value) => (value == null || value.trim().isEmpty)
+                    ? 'Give this game a title.'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<GamePlatform>(
+                initialValue: _platform,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Platform',
+                  prefixIcon: Icon(Icons.devices_other_rounded),
+                ),
+                dropdownColor: palette.surfaceHigh,
+                borderRadius: BorderRadius.circular(16),
+                items: GamePlatform.values
+                    .map(
+                      (platform) => DropdownMenuItem(
+                        value: platform,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(platform.icon, size: 16, color: platform.color),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                platform.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) setState(() => _platform = value);
+                },
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Status',
+                style: context.texts.labelMedium?.copyWith(
+                  color: palette.textSecondary,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 7,
+                runSpacing: 7,
+                children: [
+                  for (final status in GameStatus.values)
+                    _StatusChoiceChip(
+                      status: status,
+                      selected: _status == status,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _status = status);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _platformDetailController,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Platform detail (optional)',
+                  hintText: 'Console, storefront or emulator',
+                  prefixIcon: Icon(Icons.tune_rounded),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _coverUrlController,
+                      keyboardType: TextInputType.url,
+                      textInputAction: TextInputAction.next,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Cover image URL (optional)',
+                        hintText: 'https://...',
+                        prefixIcon: Icon(Icons.image_rounded),
+                      ),
+                      validator: (value) {
+                        final trimmed = value?.trim() ?? '';
+                        if (trimmed.isEmpty) return null;
+                        if (trimmed.length > 2048) {
+                          return 'Cover URL is too long.';
+                        }
+                        final uri = Uri.tryParse(trimmed);
+                        if (uri == null ||
+                            (uri.scheme != 'https' && uri.scheme != 'http') ||
+                            uri.host.isEmpty) {
+                          return 'Enter a valid http:// or https:// image URL.';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  if (previewUrl != null) ...[
+                    const SizedBox(width: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        width: 40,
+                        height: 58,
+                        decoration: BoxDecoration(
+                          color: palette.surfaceHigh,
+                          border: Border.all(color: palette.border),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Image.network(
+                          previewUrl,
+                          fit: BoxFit.cover,
+                          cacheWidth: 120,
+                          errorBuilder: (_, _, _) => Icon(
+                            Icons.broken_image_outlined,
+                            size: 16,
+                            color: palette.textMuted,
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value != null) setState(() => _platform = value);
-              },
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<GameStatus>(
-              initialValue: _status,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Status',
-                prefixIcon: Icon(Icons.flag_rounded),
+                  ],
+                ],
               ),
-              dropdownColor: palette.surfaceHigh,
-              borderRadius: BorderRadius.circular(16),
-              items: GameStatus.values
-                  .map(
-                    (status) => DropdownMenuItem(
-                      value: status,
-                      child: Text(
-                        status.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _playtimeController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Playtime (h)',
+                        hintText: '0',
+                        prefixIcon: Icon(Icons.schedule_rounded),
+                      ),
+                      validator: (value) {
+                        final raw = value?.trim().replaceAll(',', '.') ?? '';
+                        if (raw.isEmpty) return null;
+                        final parsed = double.tryParse(raw);
+                        if (parsed == null || !parsed.isFinite || parsed < 0) {
+                          return 'Enter hours as a number (e.g. 12.5).';
+                        }
+                        if (parsed > 100000) {
+                          return 'Playtime must be under 100,000h.';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _developerController,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Developer',
+                        prefixIcon: Icon(Icons.apartment_rounded),
                       ),
                     ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value != null) setState(() => _status = value);
-              },
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _platformDetailController,
-              decoration: const InputDecoration(
-                labelText: 'Platform detail (optional)',
-                hintText: 'Console, storefront or emulator',
-                prefixIcon: Icon(Icons.tune_rounded),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _coverUrlController,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Cover image URL (optional)',
-                hintText: 'https://...',
-                prefixIcon: Icon(Icons.image_rounded),
-              ),
-              validator: (value) {
-                final trimmed = value?.trim() ?? '';
-                if (trimmed.isEmpty) return null;
-                if (trimmed.length > 2048) {
-                  return 'Cover URL is too long.';
-                }
-                final uri = Uri.tryParse(trimmed);
-                if (uri == null ||
-                    (uri.scheme != 'https' && uri.scheme != 'http') ||
-                    uri.host.isEmpty) {
-                  return 'Enter a valid http:// or https:// image URL.';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _playtimeController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Playtime (h)',
-                      hintText: '0',
-                      prefixIcon: Icon(Icons.schedule_rounded),
-                    ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: _developerController,
-                    decoration: const InputDecoration(
-                      labelText: 'Developer',
-                      prefixIcon: Icon(Icons.apartment_rounded),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextFormField(
-              controller: _tagsController,
-              decoration: const InputDecoration(
-                labelText: 'Tags (optional)',
-                hintText: 'Roguelike, Indie, Cozy',
-                prefixIcon: Icon(Icons.sell_rounded),
+                ],
               ),
-            ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _tagsController,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Tags (optional)',
+                  hintText: 'Roguelike, Indie, Cozy',
+                  prefixIcon: Icon(Icons.sell_rounded),
+                ),
+              ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _notesController,
@@ -516,7 +627,96 @@ class _AddEditGameSheetState extends State<_AddEditGameSheet> {
                   onRemove: () => _removeDraft(index),
                 ),
               ),
-          ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusChoiceChip extends StatelessWidget {
+  const _StatusChoiceChip({
+    required this.status,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final GameStatus status;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final tint = switch (status) {
+      GameStatus.completed => palette.success,
+      GameStatus.playing => palette.accent,
+      GameStatus.onHold => palette.warning,
+      GameStatus.dropped => palette.danger,
+      GameStatus.backlog => palette.textSecondary,
+    };
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: status.label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+              decoration: BoxDecoration(
+                color: selected
+                    ? tint.withValues(alpha: 0.16)
+                    : palette.surfaceHigh,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: selected
+                      ? tint.withValues(alpha: 0.55)
+                      : palette.border,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (status == GameStatus.completed)
+                    Icon(
+                      Icons.check_rounded,
+                      size: 12,
+                      color: selected ? tint : palette.textMuted,
+                    )
+                  else
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected ? tint : palette.textMuted,
+                      ),
+                    ),
+                  const SizedBox(width: 6),
+                  Text(
+                    status.label,
+                    style: context.texts.labelMedium?.copyWith(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? palette.textPrimary
+                          : palette.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

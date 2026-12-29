@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/game.dart';
@@ -32,6 +33,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
   String _refreshStatus = '';
 
   Future<void> _toggleFinished(Game game) async {
+    HapticFeedback.lightImpact();
     final store = StoreScope.of(context);
     final isNowFinished = await store.toggleGameFinished(game.id);
     if (!mounted) return;
@@ -508,8 +510,10 @@ class _GameDetailPageState extends State<GameDetailPage> {
                         key: ValueKey(achievement.id),
                         achievement: achievement,
                         revealHidden: _revealHidden,
-                        onTap: () =>
-                            store.toggleAchievement(game.id, achievement.id),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          store.toggleAchievement(game.id, achievement.id);
+                        },
                         onLongPress: () => _openAchievementEditor(
                           game,
                           achievement: achievement,

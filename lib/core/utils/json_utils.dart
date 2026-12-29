@@ -147,9 +147,23 @@ String? safeImageDataUri(String? raw) {
   return trimmed;
 }
 
-/// Accepts either an https cover URL or a validated raster data URI.
+final RegExp _safeMediaRef = RegExp(
+  r'^novium-media://[a-f0-9]{16,64}\.(?:jpg|jpeg|png|webp)$',
+);
+
+/// Returns a validated on-disk media reference (`novium-media://<hash>.<ext>`),
+/// or `null` if invalid or containing path traversal characters.
+String? safeMediaRef(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty || trimmed.length > 128) return null;
+  if (!_safeMediaRef.hasMatch(trimmed)) return null;
+  return trimmed;
+}
+
+/// Accepts an https cover URL, a validated raster data URI, or a local
+/// externalized `novium-media://` cache reference.
 String? safeCoverImageRef(String? raw) =>
-    safeImageUrl(raw) ?? safeImageDataUri(raw);
+    safeImageUrl(raw) ?? safeImageDataUri(raw) ?? safeMediaRef(raw);
 
 /// Returns a non-empty trimmed id or falls back to [fallback].
 String pickId(

@@ -96,10 +96,13 @@ class DashboardPage extends StatelessWidget {
                   children: [
                     _DashboardHeader(
                       driveConnected: store.driveConnected,
+                      needsReconnect: store.driveNeedsReconnect,
                       onCloudTap: () => onNavigate(2),
                     ),
                     const SizedBox(height: 16),
-                    AnimatedEntrance(child: _OverviewCard(store: store)),
+                    RepaintBoundary(
+                      child: AnimatedEntrance(child: _OverviewCard(store: store)),
+                    ),
                     const SizedBox(height: 20),
                     if (games.isEmpty)
                       AnimatedEntrance(
@@ -300,15 +303,23 @@ double _shelfHeight(BuildContext context) {
 class _DashboardHeader extends StatelessWidget {
   const _DashboardHeader({
     required this.driveConnected,
+    required this.needsReconnect,
     required this.onCloudTap,
   });
 
   final bool driveConnected;
+  final bool needsReconnect;
   final VoidCallback onCloudTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final statusColor = needsReconnect
+        ? palette.warning
+        : (driveConnected ? palette.success : palette.textMuted);
+    final statusLabel = needsReconnect
+        ? 'Reconnect'
+        : (driveConnected ? 'Synced' : 'Cloud off');
     return Row(
       children: [
         const BrandMark(size: 30),
@@ -329,9 +340,11 @@ class _DashboardHeader extends StatelessWidget {
         Semantics(
           button: true,
           onTap: onCloudTap,
-          label: driveConnected
-              ? 'Google Drive synced. Open account settings'
-              : 'Cloud sync off. Sign in with Google',
+          label: needsReconnect
+              ? 'Google Drive session expired. Open account settings to reconnect'
+              : (driveConnected
+                    ? 'Google Drive synced. Open account settings'
+                    : 'Cloud sync off. Sign in with Google'),
           excludeSemantics: true,
           child: Material(
             color: Colors.transparent,
@@ -349,7 +362,11 @@ class _DashboardHeader extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: palette.surface,
                       borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: palette.border),
+                      border: Border.all(
+                        color: needsReconnect
+                            ? palette.warning.withValues(alpha: 0.45)
+                            : palette.border,
+                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -359,20 +376,20 @@ class _DashboardHeader extends StatelessWidget {
                           height: 6,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: driveConnected
-                                ? palette.success
-                                : palette.textMuted,
+                            color: statusColor,
                           ),
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          driveConnected ? 'Synced' : 'Cloud off',
+                          statusLabel,
                           style: context.texts.labelSmall?.copyWith(
                             fontSize: 11,
                             letterSpacing: 0.1,
-                            color: driveConnected
-                                ? palette.textPrimary
-                                : palette.textMuted,
+                            color: needsReconnect
+                                ? palette.warning
+                                : (driveConnected
+                                      ? palette.textPrimary
+                                      : palette.textMuted),
                           ),
                         ),
                       ],

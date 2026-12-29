@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -10,10 +12,23 @@ import '../models/game.dart';
 import '../utils/json_utils.dart';
 import '../services/google_drive_service.dart';
 import '../services/key_value_store.dart';
+import '../services/media_cache_service.dart';
 import '../services/novium_api_exception.dart';
 import '../services/retroachievements_service.dart';
 import '../services/snapshot_codec.dart';
 import '../services/steam_service.dart';
+
+List<dynamic>? _decodeJsonListIsolate(String raw) {
+  try {
+    final decoded = jsonDecode(raw);
+    return decoded is List ? decoded : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+String _encodeJsonListIsolate(List<Map<String, dynamic>> items) =>
+    jsonEncode(items);
 
 class StoreException implements Exception {
   StoreException(this.message);
@@ -68,11 +83,15 @@ class ImportSummary {
 class AppStore extends ChangeNotifier {
   AppStore({
     required this.storage,
+    SecretStore? secretStore,
+    MediaCacheService? mediaCache,
     SteamService? steam,
     RetroAchievementsService? retro,
     GoogleDriveService? drive,
     SnapshotCodec? snapshotCodec,
-  }) : steam = steam ?? SteamService(),
+  }) : secretStore = secretStore ?? MemorySecretStore(),
+       mediaCache = mediaCache ?? MediaCacheService.instance,
+       steam = steam ?? SteamService(),
        retro = retro ?? RetroAchievementsService(),
        drive = drive ?? GoogleDriveService(),
        snapshotCodec = snapshotCodec ?? SnapshotCodec();
@@ -80,10 +99,15 @@ class AppStore extends ChangeNotifier {
   static const String _gamesKey = 'novium.games.v1';
   static const String _accountsKey = 'novium.accounts.v1';
   static const String _settingsKey = 'novium.settings.v1';
+  static const String _credPrefix = 'novium.cred.';
   static const int _maxAchievementGamesPerSync = 8;
   static const Duration _silentPullCooldown = Duration(seconds: 60);
+  static const Duration _saveDebounceDuration = Duration(milliseconds: 250);
+  static const Duration _autoPushDebounceDuration = Duration(seconds: 6);
 
   final KeyValueStore storage;
+  final SecretStore secretStore;
+  final MediaCacheService mediaCache;
   final SteamService steam;
   final RetroAchievementsService retro;
   final GoogleDriveService drive;
@@ -100,9 +124,15 @@ class AppStore extends ChangeNotifier {
   final Set<String> _syncingAccountIds = {};
   final Map<String, String> _syncProgress = {};
   final Set<String> _syncingGameIds = {};
-  bool _silentDrivePullInFlight = false;
+  bool _driveSyncInFlight = false;
+  bool _driveNeedsReconnect = false;
+  int _consecutiveSilentPullFailures = 0;
   DateTime? _lastSilentPullAt;
   String? _lastAppliedRemoteFingerprint;
+  Timer? _saveGamesTimer;
+  Timer? _autoPushTimer;
+  bool _pendingGamesSave = false;
+  Future<void> _activeSaveFuture = Future.value();
 
   bool _derivedCacheDirty = true;
   int _cachedTotalAchievements = 0;
@@ -245,13 +275,19 @@ class AppStore extends ChangeNotifier {
     GoogleDriveService? drive,
   }) async {
     final prefs = await SharedPreferences.getInstance();
+    final hybridStorage = await HybridFileKeyValueStore.create(prefs);
+    final media = await MediaCacheService.initializeDefault();
+    final secrets = kIsWeb ? MemorySecretStore() : SecureSecretStore();
     final store = AppStore(
-      storage: SharedPreferencesStore(prefs),
+      storage: hybridStorage,
+      secretStore: secrets,
+      mediaCache: media,
       steam: steam,
       retro: retro,
       drive: drive,
     );
     await store.init();
+    unawaited(media.pruneIfNeeded());
     return store;
   }
 
@@ -261,6 +297,8 @@ class AppStore extends ChangeNotifier {
   AppSettings get settings => _settings;
   bool get isSyncingAll => _syncingAll;
   String get syncAllMessage => _syncAllMessage;
+  bool get driveNeedsReconnect => _driveNeedsReconnect;
+  bool get isDriveSyncing => _driveSyncInFlight;
 
   bool isSyncingAccount(String id) => _syncingAccountIds.contains(id);
   String syncProgressFor(String id) => _syncProgress[id] ?? '';
@@ -411,10 +449,11 @@ class AppStore extends ChangeNotifier {
     final rawGames = loaded[1];
     if (rawGames != null && rawGames.trim().isNotEmpty) {
       List<dynamic>? decodedList;
-      try {
-        final decoded = jsonDecode(rawGames);
-        if (decoded is List) decodedList = decoded;
-      } catch (_) {}
+      if (!kIsWeb && rawGames.length > 120 * 1024) {
+        decodedList = await compute(_decodeJsonListIsolate, rawGames);
+      } else {
+        decodedList = _decodeJsonListIsolate(rawGames);
+      }
       if (decodedList == null) {
         await storage.write('$_gamesKey.corrupt', rawGames);
         _setGames([]);
@@ -442,7 +481,13 @@ class AppStore extends ChangeNotifier {
         if (skipped > 0) {
           await storage.write('$_gamesKey.corrupt', rawGames);
         }
-        _setGames(games);
+        if (mediaCache.isSupported && _hasInlineDataUris(games)) {
+          final externalized = await _externalizeGamesMedia(games);
+          _setGames(externalized);
+          await _saveGamesNow();
+        } else {
+          _setGames(games);
+        }
       }
     }
     final rawAccounts = loaded[2];
@@ -459,16 +504,33 @@ class AppStore extends ChangeNotifier {
         final accounts = <Account>[];
         final seenIds = <String>{};
         var skipped = 0;
+        var migratedSecrets = false;
         for (final entry in decodedAccounts) {
           if (entry is! Map) {
             skipped++;
             continue;
           }
           try {
-            final account = Account.fromJson(Map<String, dynamic>.from(entry));
-            if (account.id.trim().isEmpty || !seenIds.add(account.id.trim())) {
+            var account = Account.fromJson(Map<String, dynamic>.from(entry));
+            final id = account.id.trim();
+            if (id.isEmpty || !seenIds.add(id)) {
               skipped++;
               continue;
+            }
+            if (account.credential.isNotEmpty) {
+              // Migrate plaintext credential into encrypted SecretStore.
+              await secretStore.writeSecret(
+                '$_credPrefix$id',
+                account.credential,
+              );
+              migratedSecrets = true;
+            } else {
+              final storedSecret = await secretStore.readSecret(
+                '$_credPrefix$id',
+              );
+              if (storedSecret != null && storedSecret.isNotEmpty) {
+                account = account.copyWith(credential: storedSecret);
+              }
             }
             accounts.add(account);
           } catch (_) {
@@ -479,63 +541,222 @@ class AppStore extends ChangeNotifier {
           await storage.write('$_accountsKey.corrupt', rawAccounts);
         }
         _setAccounts(accounts);
+        if (migratedSecrets) {
+          await _saveAccounts();
+        }
       }
     }
     _hydrated = true;
     notifyListeners();
   }
 
-  Future<void> _saveGames() => storage.write(
-    _gamesKey,
-    jsonEncode(_games.map((game) => game.toJson()).toList()),
-  );
+  bool get _useDebouncedNativePersistence =>
+      storage is HybridFileKeyValueStore;
 
-  Future<void> _saveAccounts() => storage.write(
-    _accountsKey,
-    jsonEncode(_accounts.map((account) => account.toJson()).toList()),
-  );
+  bool _hasInlineDataUris(List<Game> games) {
+    for (final game in games) {
+      if ((game.coverUrl ?? '').startsWith('data:image/')) return true;
+      for (final ach in game.achievements) {
+        if ((ach.iconUrl ?? '').startsWith('data:image/')) return true;
+      }
+    }
+    return false;
+  }
+
+  Future<Game> _externalizeGameMedia(Game game) async {
+    if (!mediaCache.isSupported) return game;
+    var changed = false;
+    var nextCover = game.coverUrl;
+    if (nextCover != null && nextCover.startsWith('data:image/')) {
+      final external = await mediaCache.externalizeDataUri(nextCover);
+      if (external != nextCover) {
+        nextCover = external;
+        changed = true;
+      }
+    }
+    List<Achievement>? nextAchs;
+    for (var i = 0; i < game.achievements.length; i++) {
+      final ach = game.achievements[i];
+      final icon = ach.iconUrl;
+      if (icon != null && icon.startsWith('data:image/')) {
+        final external = await mediaCache.externalizeDataUri(icon);
+        if (external != icon) {
+          nextAchs ??= List<Achievement>.from(game.achievements);
+          nextAchs[i] = ach.copyWith(iconUrl: external);
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return game;
+    return game.copyWith(
+      coverUrl: nextCover,
+      achievements: nextAchs ?? game.achievements,
+    );
+  }
+
+  Future<List<Game>> _externalizeGamesMedia(List<Game> games) async {
+    if (!mediaCache.isSupported) return games;
+    final out = <Game>[];
+    for (final game in games) {
+      out.add(await _externalizeGameMedia(game));
+    }
+    return out;
+  }
+
+  Future<void> _saveGamesNow() {
+    _saveGamesTimer?.cancel();
+    _saveGamesTimer = null;
+    _pendingGamesSave = false;
+    final snapshot = _games.map((game) => game.toJson()).toList();
+    _activeSaveFuture = _activeSaveFuture.then((_) async {
+      final encoded = !kIsWeb && snapshot.length >= 25
+          ? await compute(_encodeJsonListIsolate, snapshot)
+          : jsonEncode(snapshot);
+      await storage.write(_gamesKey, encoded);
+    });
+    return _activeSaveFuture;
+  }
+
+  Future<void> _saveGames({bool immediate = false}) {
+    if (immediate || !_useDebouncedNativePersistence) {
+      return _saveGamesNow();
+    }
+    _pendingGamesSave = true;
+    _saveGamesTimer?.cancel();
+    _saveGamesTimer = Timer(_saveDebounceDuration, () {
+      unawaited(_saveGamesNow());
+    });
+    return Future.value();
+  }
+
+  /// Flushes any debounced game writes immediately (call on app pause/exit).
+  Future<void> flushPendingSaves() async {
+    if (_pendingGamesSave || _saveGamesTimer != null) {
+      await _saveGamesNow();
+    } else {
+      await _activeSaveFuture;
+    }
+  }
+
+  void _scheduleAutoPush() {
+    if (!_useDebouncedNativePersistence) return;
+    if (!driveConnected || !isDriveConfigured || _driveNeedsReconnect) return;
+    _autoPushTimer?.cancel();
+    _autoPushTimer = Timer(_autoPushDebounceDuration, () {
+      unawaited(_autoPushSilently());
+    });
+  }
+
+  Future<void> _autoPushSilently() async {
+    if (_driveSyncInFlight || !driveConnected || !isDriveConfigured) return;
+    if (_driveNeedsReconnect) return;
+    try {
+      await pushToDrive(interactive: false);
+    } on DriveSyncException catch (error) {
+      if (error.statusCode == 401) {
+        _driveNeedsReconnect = true;
+        _settings = _settings.copyWith(
+          lastDriveSyncMessage:
+              'Google Drive session expired · Reconnect to resume sync',
+        );
+        notifyListeners();
+        await _saveSettings();
+      }
+    } catch (_) {
+      // Offline or transient failure: local edits are safe on disk and will
+      // push on the next online edit or manual sync.
+    }
+  }
+
+  Future<void> _saveAccounts() async {
+    for (final account in _accounts) {
+      if (account.credential.isNotEmpty) {
+        await secretStore.writeSecret(
+          '$_credPrefix${account.id}',
+          account.credential,
+        );
+      } else {
+        await secretStore.deleteSecret('$_credPrefix${account.id}');
+      }
+    }
+    // Strip secrets from persisted JSON so credentials live only in SecretStore.
+    await storage.write(
+      _accountsKey,
+      jsonEncode(
+        _accounts
+            .map((account) => account.toJson(includeSecrets: false))
+            .toList(),
+      ),
+    );
+  }
 
   Future<void> _saveSettings() =>
       storage.write(_settingsKey, jsonEncode(_settings.toJson()));
+
+  @override
+  void dispose() {
+    _saveGamesTimer?.cancel();
+    _autoPushTimer?.cancel();
+    super.dispose();
+  }
 
   // ---------------------------------------------------------------------------
   // Local game mutations
   // ---------------------------------------------------------------------------
 
   Future<void> addGame(Game game) async {
-    _setGames([..._games, game]);
+    final prepared = await _externalizeGameMedia(game);
+    _setGames([..._games, prepared]);
     notifyListeners();
     await _saveGames();
+    _scheduleAutoPush();
   }
 
   Future<void> updateGame(Game game) async {
     final index = _games.indexWhere((entry) => entry.id == game.id);
     if (index < 0) return;
-    final updated = game.copyWith(updatedAt: DateTime.now().toUtc());
+    final previous = _games[index];
+    final now = DateTime.now().toUtc();
+    final updated = await _externalizeGameMedia(
+      game.copyWith(
+        updatedAt: now,
+        statusUpdatedAt: game.status != previous.status
+            ? now
+            : (game.statusUpdatedAt ?? previous.statusUpdatedAt),
+        notesUpdatedAt: game.notes != previous.notes
+            ? now
+            : (game.notesUpdatedAt ?? previous.notesUpdatedAt),
+      ),
+    );
     final next = [..._games];
     next[index] = updated;
     _setGames(next);
     notifyListeners();
     await _saveGames();
+    _scheduleAutoPush();
   }
 
   Future<void> deleteGame(String id) async {
     _setGames(_games.where((game) => game.id != id).toList());
     notifyListeners();
     await _saveGames();
+    _scheduleAutoPush();
   }
 
   Future<void> setGameStatus(String gameId, GameStatus status) async {
     final index = _games.indexWhere((game) => game.id == gameId);
     if (index < 0) return;
+    final now = DateTime.now().toUtc();
     final next = [..._games];
     next[index] = next[index].copyWith(
       status: status,
-      updatedAt: DateTime.now().toUtc(),
+      statusUpdatedAt: now,
+      updatedAt: now,
     );
     _setGames(next);
     notifyListeners();
     await _saveGames();
+    _scheduleAutoPush();
   }
 
   Future<bool> toggleGameFinished(String gameId) async {
@@ -586,6 +807,7 @@ class AppStore extends ChangeNotifier {
     _setGames(next);
     notifyListeners();
     await _saveGames();
+    _scheduleAutoPush();
   }
 
   Future<void> toggleAchievement(String gameId, String achievementId) async {
@@ -621,6 +843,7 @@ class AppStore extends ChangeNotifier {
     _setGames(next);
     notifyListeners();
     await _saveGames();
+    _scheduleAutoPush();
   }
 
   Future<void> addAchievement(String gameId, Achievement achievement) async {
@@ -711,6 +934,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteAccount(String id) async {
+    await secretStore.deleteSecret('$_credPrefix$id');
     _setAccounts(_accounts.where((account) => account.id != id).toList());
     final nextGames = _games.map((game) {
       if (game.sourceAccountId != id) return game;
@@ -1275,16 +1499,25 @@ class AppStore extends ChangeNotifier {
     final isNowPerfect =
         hasAchievements && achievements.every((achievement) => achievement.unlocked);
     var status = existing.status;
+    var statusUpdatedAt = existing.statusUpdatedAt;
     if (syncStatusFromIncoming) {
-      if (incoming.status == GameStatus.completed) {
-        status = GameStatus.completed;
-      } else if (existing.status == GameStatus.completed &&
-          !incoming.isPerfect &&
-          !isNowPerfect) {
-        status = incoming.status;
-      } else if (existing.status == GameStatus.backlog &&
-          incoming.status == GameStatus.playing) {
-        status = GameStatus.playing;
+      final localStatusAt = existing.statusUpdatedAt;
+      final remoteStatusAt = incoming.statusUpdatedAt ?? incoming.updatedAt;
+      final localStatusIsNewer =
+          localStatusAt != null && localStatusAt.isAfter(remoteStatusAt);
+      if (!localStatusIsNewer) {
+        if (incoming.status == GameStatus.completed) {
+          status = GameStatus.completed;
+          statusUpdatedAt = _latestDate(statusUpdatedAt, remoteStatusAt);
+        } else if (existing.status == GameStatus.completed &&
+            !incoming.isPerfect &&
+            !isNowPerfect) {
+          status = incoming.status;
+          statusUpdatedAt = _latestDate(statusUpdatedAt, remoteStatusAt);
+        } else if (existing.status == GameStatus.backlog &&
+            incoming.status == GameStatus.playing) {
+          status = GameStatus.playing;
+        }
       }
     }
     if (isNowPerfect &&
@@ -1293,6 +1526,15 @@ class AppStore extends ChangeNotifier {
         status != GameStatus.onHold) {
       status = GameStatus.completed;
     }
+    final localNotesAt = existing.notesUpdatedAt;
+    final remoteNotesAt = incoming.notesUpdatedAt;
+    final useIncomingNotes =
+        existing.notes.isEmpty ||
+        (incoming.notes.isNotEmpty &&
+            remoteNotesAt != null &&
+            (localNotesAt == null || remoteNotesAt.isAfter(localNotesAt)));
+    final mergedNotes = useIncomingNotes ? incoming.notes : existing.notes;
+    final mergedNotesAt = _latestDate(localNotesAt, remoteNotesAt);
     final latestPlayed = _latestDate(
       existing.lastPlayedAt,
       incoming.lastPlayedAt,
@@ -1312,6 +1554,7 @@ class AppStore extends ChangeNotifier {
           ? existing.platformDetail
           : incoming.platformDetail,
       status: status,
+      statusUpdatedAt: statusUpdatedAt,
       coverUrl: _preferCoverUrl(
         existing.coverUrl,
         incoming.coverUrl,
@@ -1324,7 +1567,8 @@ class AppStore extends ChangeNotifier {
         incoming.playtimeMinutes,
       ),
       rating: existing.rating ?? incoming.rating,
-      notes: existing.notes.isNotEmpty ? existing.notes : incoming.notes,
+      notes: mergedNotes,
+      notesUpdatedAt: mergedNotesAt,
       tags: {...existing.tags, ...incoming.tags}.toList(),
       updatedAt: latestUpdated,
       lastPlayedAt: latestPlayed,
@@ -1400,12 +1644,14 @@ class AppStore extends ChangeNotifier {
       return lower.contains('steamstatic.com') &&
           (lower.contains('/header.jpg') || lower.contains('/header_2x.jpg'));
     }
-    if (incomingTrim.startsWith('data:image/') &&
-        !existingTrim.startsWith('data:image/')) {
+    bool isEmbeddedOrLocal(String url) =>
+        url.startsWith('data:image/') ||
+        url.startsWith(MediaCacheService.schemePrefix);
+    if (isEmbeddedOrLocal(incomingTrim) && !isEmbeddedOrLocal(existingTrim)) {
       return incomingTrim;
     }
     if (allowTimestampReplacement &&
-        incomingTrim.startsWith('data:image/') &&
+        isEmbeddedOrLocal(incomingTrim) &&
         !existingUpdatedAt.isAfter(incomingUpdatedAt)) {
       return incomingTrim;
     }
@@ -1509,7 +1755,9 @@ class AppStore extends ChangeNotifier {
       return game.copyWith(sourceAccountId: mapped);
     }
 
-    final remappedGames = decoded.games.map(remapGameAccount).toList();
+    final remappedGames = await _externalizeGamesMedia(
+      decoded.games.map(remapGameAccount).toList(),
+    );
     if (!merge) {
       _setGames(remappedGames);
       gamesAdded = remappedGames.length;
@@ -1524,7 +1772,14 @@ class AppStore extends ChangeNotifier {
           (game) => blacklisted.contains(game.id.trim().toLowerCase()),
         );
       }
+      final blacklistedSet = decoded.blacklistedGameIds
+          .map((id) => id.trim().toLowerCase())
+          .where((id) => id.isNotEmpty)
+          .toSet();
       for (final incoming in remappedGames) {
+        if (blacklistedSet.contains(incoming.id.trim().toLowerCase())) {
+          continue;
+        }
         final index = _findGameIndexIn(workingGames, incoming);
         if (index < 0) {
           workingGames.add(incoming);
@@ -1549,7 +1804,8 @@ class AppStore extends ChangeNotifier {
         for (var i = 0; i < workingGames.length; i++) {
           final game = workingGames[i];
           if (finishedSet.contains(game.id.trim().toLowerCase()) &&
-              game.status != GameStatus.completed) {
+              game.status != GameStatus.completed &&
+              game.statusUpdatedAt == null) {
             workingGames[i] = game.copyWith(status: GameStatus.completed);
           }
         }
@@ -1557,7 +1813,7 @@ class AppStore extends ChangeNotifier {
       _setGames(workingGames);
     }
     notifyListeners();
-    await _saveGames();
+    await _saveGames(immediate: true);
     await _saveAccounts();
     return ImportSummary(
       gamesAdded: gamesAdded,
@@ -1584,6 +1840,8 @@ class AppStore extends ChangeNotifier {
       clientId: _settings.driveClientId,
       serverClientId: _settings.driveServerClientId,
     );
+    _driveNeedsReconnect = false;
+    _consecutiveSilentPullFailures = 0;
     _settings = _settings.copyWith(
       driveEmail: info.email,
       lastDriveSyncMessage: 'Connected ${info.email}',
@@ -1633,21 +1891,31 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  Duration _currentSilentPullCooldown() {
+    if (_consecutiveSilentPullFailures <= 0) return _silentPullCooldown;
+    const backoffMinutes = [5, 15, 30, 60];
+    final idx = (_consecutiveSilentPullFailures - 1).clamp(
+      0,
+      backoffMinutes.length - 1,
+    );
+    return Duration(minutes: backoffMinutes[idx]);
+  }
+
   /// Silently merges the latest desktop snapshot from Google Drive.
   ///
   /// Called when the app opens or returns to the foreground while Google Drive
-  /// is connected. Throttled to once per minute unless [force] is true (e.g.
-  /// manual pull-to-refresh). Failures are intentionally swallowed so
-  /// background refreshes never interrupt the user.
+  /// is connected. Throttled with exponential backoff on failures; surfaces a
+  /// non-intrusive reconnect indicator when auth expires (HTTP 401).
   Future<void> syncFromDriveSilently({bool force = false}) async {
-    if (_silentDrivePullInFlight) return;
+    if (_driveSyncInFlight) return;
     if (!driveConnected || !isDriveConfigured) return;
     if (!force &&
         _lastSilentPullAt != null &&
-        DateTime.now().difference(_lastSilentPullAt!) < _silentPullCooldown) {
+        DateTime.now().difference(_lastSilentPullAt!) <
+            _currentSilentPullCooldown()) {
       return;
     }
-    _silentDrivePullInFlight = true;
+    _driveSyncInFlight = true;
     try {
       final remote = await drive.downloadSnapshot(
         clientId: _settings.driveClientId,
@@ -1655,6 +1923,11 @@ class AppStore extends ChangeNotifier {
         interactive: false,
       );
       _lastSilentPullAt = DateTime.now();
+      _consecutiveSilentPullFailures = 0;
+      if (_driveNeedsReconnect) {
+        _driveNeedsReconnect = false;
+        notifyListeners();
+      }
       if (remote == null) return;
       final fingerprint = _remoteSnapshotFingerprint(remote);
       if (fingerprint == _lastAppliedRemoteFingerprint) return;
@@ -1678,10 +1951,23 @@ class AppStore extends ChangeNotifier {
       );
       notifyListeners();
       await _saveSettings();
+    } on DriveSyncException catch (error) {
+      _lastSilentPullAt = DateTime.now();
+      _consecutiveSilentPullFailures++;
+      if (error.statusCode == 401) {
+        _driveNeedsReconnect = true;
+        _settings = _settings.copyWith(
+          lastDriveSyncMessage:
+              'Google Drive session expired · Reconnect to resume sync',
+        );
+        notifyListeners();
+        await _saveSettings();
+      }
     } catch (_) {
-      // Background refresh: keep the current state and retry on the next resume.
+      _lastSilentPullAt = DateTime.now();
+      _consecutiveSilentPullFailures++;
     } finally {
-      _silentDrivePullInFlight = false;
+      _driveSyncInFlight = false;
     }
   }
 
@@ -1695,45 +1981,56 @@ class AppStore extends ChangeNotifier {
         'Google Drive sign-in is not configured in this build yet.',
       );
     }
-    final remote = await drive.downloadSnapshot(
-      clientId: _settings.driveClientId,
-      serverClientId: _settings.driveServerClientId,
-      interactive: true,
-    );
-    _lastSilentPullAt = DateTime.now();
-    if (remote == null) {
-      const message = 'No Novium snapshot found in Google Drive yet.';
-      _settings = _settings.copyWith(lastDriveSyncMessage: message);
+    if (_driveSyncInFlight) {
+      return 'Google Drive sync is already running.';
+    }
+    _driveSyncInFlight = true;
+    try {
+      final remote = await drive.downloadSnapshot(
+        clientId: _settings.driveClientId,
+        serverClientId: _settings.driveServerClientId,
+        interactive: true,
+      );
+      _lastSilentPullAt = DateTime.now();
+      _consecutiveSilentPullFailures = 0;
+      _driveNeedsReconnect = false;
+      if (remote == null) {
+        const message = 'No Novium snapshot found in Google Drive yet.';
+        _settings = _settings.copyWith(lastDriveSyncMessage: message);
+        notifyListeners();
+        await _saveSettings();
+        return message;
+      }
+      final fingerprint = _remoteSnapshotFingerprint(remote);
+      if (fingerprint == _lastAppliedRemoteFingerprint) {
+        const message = 'Library is already up to date with Google Drive';
+        _settings = _settings.copyWith(lastDriveSyncMessage: message);
+        notifyListeners();
+        await _saveSettings();
+        return message;
+      }
+      final before = _libraryFingerprint();
+      final summary = await importSnapshotJson(remote.json, merge: true);
+      _lastAppliedRemoteFingerprint = fingerprint;
+      final changed = before != _libraryFingerprint();
+      final message = _describeDriveRestore(summary, changed: changed);
+      _settings = _settings.copyWith(
+        lastDriveSyncAt: (remote.modifiedTime ?? DateTime.now()).toUtc(),
+        lastDriveSyncMessage: message,
+        lastDriveRemoteFingerprint: fingerprint,
+      );
       notifyListeners();
       await _saveSettings();
       return message;
+    } finally {
+      _driveSyncInFlight = false;
     }
-    final fingerprint = _remoteSnapshotFingerprint(remote);
-    if (fingerprint == _lastAppliedRemoteFingerprint) {
-      const message = 'Library is already up to date with Google Drive';
-      _settings = _settings.copyWith(lastDriveSyncMessage: message);
-      notifyListeners();
-      await _saveSettings();
-      return message;
-    }
-    final before = _libraryFingerprint();
-    final summary = await importSnapshotJson(remote.json, merge: true);
-    _lastAppliedRemoteFingerprint = fingerprint;
-    final changed = before != _libraryFingerprint();
-    final message = _describeDriveRestore(summary, changed: changed);
-    _settings = _settings.copyWith(
-      lastDriveSyncAt: (remote.modifiedTime ?? DateTime.now()).toUtc(),
-      lastDriveSyncMessage: message,
-      lastDriveRemoteFingerprint: fingerprint,
-    );
-    notifyListeners();
-    await _saveSettings();
-    return message;
   }
 
   String _remoteSnapshotFingerprint(DriveRemoteSnapshot remote) {
     final modified = remote.modifiedTime?.toUtc().millisecondsSinceEpoch ?? 0;
-    return '${remote.fileId}|$modified|${remote.json.length}|${remote.json.hashCode}';
+    final digest = sha256.convert(utf8.encode(remote.json)).toString();
+    return '${remote.fileId}|$modified|${remote.json.length}|$digest';
   }
 
   String _libraryFingerprint() {
@@ -1793,9 +2090,12 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> disconnectDrive() async {
+    _autoPushTimer?.cancel();
     await drive.disconnect();
     _lastAppliedRemoteFingerprint = null;
     _lastSilentPullAt = null;
+    _driveNeedsReconnect = false;
+    _consecutiveSilentPullFailures = 0;
     _settings = _settings.copyWith(
       driveEmail: null,
       lastDriveSyncMessage: 'Disconnected from Google Drive',
@@ -1805,82 +2105,92 @@ class AppStore extends ChangeNotifier {
     await _saveSettings();
   }
 
-  Future<String> pushToDrive() async {
+  Future<String> pushToDrive({bool interactive = true}) async {
     if (!driveConnected) {
       throw DriveSyncException('Connect Google Drive before backing up.');
     }
-    var mergedRemote = false;
-    final meta = await drive.fetchRemoteMetadata(
-      clientId: _settings.driveClientId,
-      serverClientId: _settings.driveServerClientId,
-      interactive: true,
-    );
-    if (meta != null) {
-      final storedFp = _lastAppliedRemoteFingerprint;
-      final metaPrefix =
-          '${meta.fileId}|${meta.modifiedTime?.toUtc().millisecondsSinceEpoch ?? 0}|';
-      final alreadyApplied =
-          storedFp != null && storedFp.startsWith(metaPrefix);
-      if (!alreadyApplied) {
-        // Any failure while downloading or merging the remote snapshot aborts
-        // the push so we never overwrite newer remote data with local state.
-        final remote = await drive.downloadSnapshot(
-          clientId: _settings.driveClientId,
-          serverClientId: _settings.driveServerClientId,
-          interactive: false,
-        );
-        if (remote != null) {
-          final remoteFp = _remoteSnapshotFingerprint(remote);
-          if (remoteFp != _lastAppliedRemoteFingerprint) {
-            final before = _libraryFingerprint();
-            await importSnapshotJson(remote.json, merge: true);
-            _lastAppliedRemoteFingerprint = remoteFp;
-            mergedRemote = before != _libraryFingerprint();
-          } else {
-            _lastAppliedRemoteFingerprint = remoteFp;
+    if (_driveSyncInFlight) {
+      throw DriveSyncException('Google Drive sync is already in progress.');
+    }
+    _driveSyncInFlight = true;
+    try {
+      var mergedRemote = false;
+      final meta = await drive.fetchRemoteMetadata(
+        clientId: _settings.driveClientId,
+        serverClientId: _settings.driveServerClientId,
+        interactive: interactive,
+      );
+      if (meta != null) {
+        final storedFp = _lastAppliedRemoteFingerprint;
+        final metaPrefix =
+            '${meta.fileId}|${meta.modifiedTime?.toUtc().millisecondsSinceEpoch ?? 0}|';
+        final alreadyApplied =
+            storedFp != null && storedFp.startsWith(metaPrefix);
+        if (!alreadyApplied) {
+          // Any failure while downloading or merging the remote snapshot aborts
+          // the push so we never overwrite newer remote data with local state.
+          final remote = await drive.downloadSnapshot(
+            clientId: _settings.driveClientId,
+            serverClientId: _settings.driveServerClientId,
+            interactive: false,
+          );
+          if (remote != null) {
+            final remoteFp = _remoteSnapshotFingerprint(remote);
+            if (remoteFp != _lastAppliedRemoteFingerprint) {
+              final before = _libraryFingerprint();
+              await importSnapshotJson(remote.json, merge: true);
+              _lastAppliedRemoteFingerprint = remoteFp;
+              mergedRemote = before != _libraryFingerprint();
+            } else {
+              _lastAppliedRemoteFingerprint = remoteFp;
+            }
           }
         }
       }
-    }
-    // Re-check metadata right before overwriting to catch concurrent uploads
-    // from another device between our merge and our write.
-    final verifyMeta = await drive.fetchRemoteMetadata(
-      clientId: _settings.driveClientId,
-      serverClientId: _settings.driveServerClientId,
-      interactive: false,
-    );
-    if (!_sameDriveMetadata(meta, verifyMeta)) {
-      throw DriveSyncException(
-        'Google Drive changed while syncing. Tap backup again to merge the latest snapshot.',
+      // Re-check metadata right before overwriting to catch concurrent uploads
+      // from another device between our merge and our write.
+      final verifyMeta = await drive.fetchRemoteMetadata(
+        clientId: _settings.driveClientId,
+        serverClientId: _settings.driveServerClientId,
+        interactive: false,
       );
+      if (!_sameDriveMetadata(meta, verifyMeta)) {
+        throw DriveSyncException(
+          'Google Drive changed while syncing. Tap backup again to merge the latest snapshot.',
+        );
+      }
+      final json = exportSnapshotJson();
+      final upload = await drive.uploadSnapshot(
+        json,
+        clientId: _settings.driveClientId,
+        serverClientId: _settings.driveServerClientId,
+        interactive: interactive,
+      );
+      final now = (upload.modifiedTime ?? DateTime.now()).toUtc();
+      final uploadedFingerprint = _remoteSnapshotFingerprint(
+        DriveRemoteSnapshot(
+          json: json,
+          fileId: upload.fileId,
+          modifiedTime: upload.modifiedTime ?? now,
+        ),
+      );
+      _lastAppliedRemoteFingerprint = uploadedFingerprint;
+      _driveNeedsReconnect = false;
+      _consecutiveSilentPullFailures = 0;
+      final syncMsg = mergedRemote
+          ? 'Merged updates and backed up ${_games.length} games to Google Drive'
+          : 'Backed up ${_games.length} games to Google Drive';
+      _settings = _settings.copyWith(
+        lastDriveSyncAt: now,
+        lastDriveSyncMessage: syncMsg,
+        lastDriveRemoteFingerprint: uploadedFingerprint,
+      );
+      notifyListeners();
+      await _saveSettings();
+      return '$syncMsg.';
+    } finally {
+      _driveSyncInFlight = false;
     }
-    final json = exportSnapshotJson();
-    final upload = await drive.uploadSnapshot(
-      json,
-      clientId: _settings.driveClientId,
-      serverClientId: _settings.driveServerClientId,
-      interactive: true,
-    );
-    final now = (upload.modifiedTime ?? DateTime.now()).toUtc();
-    final uploadedFingerprint = _remoteSnapshotFingerprint(
-      DriveRemoteSnapshot(
-        json: json,
-        fileId: upload.fileId,
-        modifiedTime: upload.modifiedTime ?? now,
-      ),
-    );
-    _lastAppliedRemoteFingerprint = uploadedFingerprint;
-    final syncMsg = mergedRemote
-        ? 'Merged updates and backed up ${_games.length} games to Google Drive'
-        : 'Backed up ${_games.length} games to Google Drive';
-    _settings = _settings.copyWith(
-      lastDriveSyncAt: now,
-      lastDriveSyncMessage: syncMsg,
-      lastDriveRemoteFingerprint: uploadedFingerprint,
-    );
-    notifyListeners();
-    await _saveSettings();
-    return '$syncMsg.';
   }
 
   bool _sameDriveMetadata(DriveFileMetadata? a, DriveFileMetadata? b) {
@@ -1896,28 +2206,38 @@ class AppStore extends ChangeNotifier {
     if (!driveConnected) {
       throw DriveSyncException('Connect Google Drive before restoring.');
     }
-    final remote = await drive.downloadSnapshot(
-      clientId: _settings.driveClientId,
-      serverClientId: _settings.driveServerClientId,
-      interactive: true,
-    );
-    if (remote == null) {
-      throw DriveSyncException(
-        'No Novium sync snapshot was found in Google Drive yet. Back up from a device first.',
-      );
+    if (_driveSyncInFlight) {
+      throw DriveSyncException('Google Drive sync is already in progress.');
     }
-    final summary = await importSnapshotJson(remote.json, merge: merge);
-    final fingerprint = _remoteSnapshotFingerprint(remote);
-    _lastAppliedRemoteFingerprint = fingerprint;
-    final now = (remote.modifiedTime ?? DateTime.now()).toUtc();
-    _settings = _settings.copyWith(
-      lastDriveSyncAt: now,
-      lastDriveSyncMessage: 'Restored snapshot from Google Drive',
-      lastDriveRemoteFingerprint: fingerprint,
-    );
-    notifyListeners();
-    await _saveSettings();
-    return summary;
+    _driveSyncInFlight = true;
+    try {
+      final remote = await drive.downloadSnapshot(
+        clientId: _settings.driveClientId,
+        serverClientId: _settings.driveServerClientId,
+        interactive: true,
+      );
+      if (remote == null) {
+        throw DriveSyncException(
+          'No Novium sync snapshot was found in Google Drive yet. Back up from a device first.',
+        );
+      }
+      final summary = await importSnapshotJson(remote.json, merge: merge);
+      final fingerprint = _remoteSnapshotFingerprint(remote);
+      _lastAppliedRemoteFingerprint = fingerprint;
+      _driveNeedsReconnect = false;
+      _consecutiveSilentPullFailures = 0;
+      final now = (remote.modifiedTime ?? DateTime.now()).toUtc();
+      _settings = _settings.copyWith(
+        lastDriveSyncAt: now,
+        lastDriveSyncMessage: 'Restored snapshot from Google Drive',
+        lastDriveRemoteFingerprint: fingerprint,
+      );
+      notifyListeners();
+      await _saveSettings();
+      return summary;
+    } finally {
+      _driveSyncInFlight = false;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1942,16 +2262,25 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> clearLibrary() async {
+    _autoPushTimer?.cancel();
+    for (final account in _accounts) {
+      await secretStore.deleteSecret('$_credPrefix${account.id}');
+    }
     _setGames([]);
     _setAccounts([]);
     _syncAllMessage = '';
-    _lastAppliedRemoteFingerprint = null;
-    _lastSilentPullAt = null;
-    if (_settings.lastDriveRemoteFingerprint.isNotEmpty) {
-      _settings = _settings.copyWith(lastDriveRemoteFingerprint: '');
+    // Keep _lastAppliedRemoteFingerprint when Drive is connected so the next
+    // silent resume pull does not immediately undo Clear Library. Manual
+    // Restore still lets the user pull the remote snapshot anytime.
+    if (!driveConnected) {
+      _lastAppliedRemoteFingerprint = null;
+      _lastSilentPullAt = null;
+      if (_settings.lastDriveRemoteFingerprint.isNotEmpty) {
+        _settings = _settings.copyWith(lastDriveRemoteFingerprint: '');
+      }
     }
     notifyListeners();
-    await _saveGames();
+    await _saveGames(immediate: true);
     await _saveAccounts();
     await _saveSettings();
   }

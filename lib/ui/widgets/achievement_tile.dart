@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/game.dart';
+import '../../core/services/media_cache_service.dart';
 import '../../core/theme/novium_theme.dart';
 import '../../core/utils/json_utils.dart';
 import 'game_cover.dart';
+import 'local_file_image.dart';
 import 'pressable_scale.dart';
 
 class AchievementTile extends StatelessWidget {
@@ -207,6 +211,20 @@ class _AchievementIcon extends StatelessWidget {
     Widget imageWidget;
     if (iconUrl.isEmpty) {
       imageWidget = Center(child: fallback);
+    } else if (iconUrl.startsWith(MediaCacheService.schemePrefix)) {
+      final path = MediaCacheService.instance.resolveMediaFilePath(iconUrl);
+      final fileImg = path == null
+          ? null
+          : buildLocalFileImage(
+              path: path,
+              fit: BoxFit.cover,
+              cacheWidth: 96,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => Center(child: fallback),
+            );
+      imageWidget = fileImg == null
+          ? Center(child: fallback)
+          : Opacity(opacity: unlocked ? 1 : 0.45, child: fileImg);
     } else if (iconUrl.startsWith('data:image/')) {
       final bytes = decodeDataUriBytes(iconUrl);
       imageWidget = bytes == null
@@ -223,16 +241,37 @@ class _AchievementIcon extends StatelessWidget {
               ),
             );
     } else {
-      imageWidget = Opacity(
-        opacity: unlocked ? 1 : 0.45,
-        child: Image.network(
-          iconUrl,
-          fit: BoxFit.cover,
-          cacheWidth: 128,
-          excludeFromSemantics: true,
-          errorBuilder: (_, _, _) => Center(child: fallback),
-        ),
+      final cachedPath = MediaCacheService.instance.resolveCachedNetworkPath(
+        iconUrl,
       );
+      final cachedImg = cachedPath == null
+          ? null
+          : buildLocalFileImage(
+              path: cachedPath,
+              fit: BoxFit.cover,
+              cacheWidth: 128,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => Center(child: fallback),
+            );
+      if (cachedImg != null) {
+        imageWidget = Opacity(opacity: unlocked ? 1 : 0.45, child: cachedImg);
+      } else {
+        if (MediaCacheService.instance.isSupported) {
+          unawaited(
+            MediaCacheService.instance.fetchAndCacheNetworkImage(iconUrl),
+          );
+        }
+        imageWidget = Opacity(
+          opacity: unlocked ? 1 : 0.45,
+          child: Image.network(
+            iconUrl,
+            fit: BoxFit.cover,
+            cacheWidth: 128,
+            excludeFromSemantics: true,
+            errorBuilder: (_, _, _) => Center(child: fallback),
+          ),
+        );
+      }
     }
     return Container(
       width: 40,

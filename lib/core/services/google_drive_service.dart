@@ -95,6 +95,7 @@ class GoogleDriveService {
 
   String? _initKey;
   GoogleSignInAccount? _account;
+  String? _cachedFileId;
 
   static const String envClientId = String.fromEnvironment('GOOGLE_CLIENT_ID');
   static const String envServerClientId = String.fromEnvironment(
@@ -154,6 +155,7 @@ class GoogleDriveService {
 
   Future<void> signOut() async {
     _account = null;
+    _cachedFileId = null;
     if (accountProvider != null || authHeadersProvider != null) return;
     try {
       await _signIn.signOut();
@@ -164,6 +166,7 @@ class GoogleDriveService {
 
   Future<void> disconnect() async {
     _account = null;
+    _cachedFileId = null;
     if (accountProvider != null || authHeadersProvider != null) return;
     try {
       await _signIn.disconnect();
@@ -198,11 +201,37 @@ class GoogleDriveService {
       serverClientId: serverClientId,
       interactive: interactive,
     );
-    final existing = await _findSyncFile(headers);
     final uploadHeaders = {
       ...headers,
       'Content-Type': 'application/json; charset=utf-8',
     };
+    final cachedId = _cachedFileId;
+    if (cachedId != null && cachedId.isNotEmpty) {
+      final fastRes = await _request(
+        () => _client.patch(
+          Uri.parse(
+            '$_uploadApi/$cachedId?uploadType=media&fields=id,name,modifiedTime,size',
+          ),
+          headers: uploadHeaders,
+          body: payloadBytes,
+        ),
+      );
+      if (fastRes.statusCode >= 200 && fastRes.statusCode < 300) {
+        final updated = _decodeMap(fastRes.body);
+        final resultFileId = pickString(updated, ['id'], cachedId);
+        if (resultFileId.isNotEmpty) _cachedFileId = resultFileId;
+        return DriveUploadResult(
+          fileId: resultFileId,
+          modifiedTime: parseDate(pickValue(updated, ['modifiedTime'])),
+        );
+      }
+      if (fastRes.statusCode == 404) {
+        _cachedFileId = null;
+      } else {
+        _ensureOk(fastRes, action: 'upload your snapshot');
+      }
+    }
+    final existing = await _findSyncFile(headers);
     http.Response response;
     if (existing != null) {
       response = await _request(
@@ -258,8 +287,10 @@ class GoogleDriveService {
     }
     _ensureOk(response, action: 'upload your snapshot');
     final updated = _decodeMap(response.body);
+    final resultFileId = pickString(updated, ['id'], existing?.id ?? '');
+    if (resultFileId.isNotEmpty) _cachedFileId = resultFileId;
     return DriveUploadResult(
-      fileId: pickString(updated, ['id'], existing?.id ?? ''),
+      fileId: resultFileId,
       modifiedTime: parseDate(pickValue(updated, ['modifiedTime'])),
     );
   }
@@ -325,6 +356,8 @@ class GoogleDriveService {
     Uri uri,
     Map<String, String> headers,
   ) async {
+    const overallLimit = Duration(seconds: 90);
+    final deadline = DateTime.now().add(overallLimit);
     final request = http.Request('GET', uri)..headers.addAll(headers);
     try {
       final response = await _client
@@ -347,6 +380,9 @@ class GoogleDriveService {
       await for (final chunk in response.stream.timeout(
         const Duration(seconds: 30),
       )) {
+        if (DateTime.now().isAfter(deadline)) {
+          throw TimeoutException('Download exceeded overall deadline');
+        }
         if (builder.length + chunk.length > maxSnapshotBytes) {
           throw DriveSyncException(
             'The Google Drive snapshot is too large to download safely (limit ${maxSnapshotBytes ~/ (1024 * 1024)} MB).',
@@ -396,7 +432,10 @@ class GoogleDriveService {
     _ensureOk(response, action: 'look up your sync file');
     final decoded = _decodeMap(response.body);
     final files = decoded['files'];
-    if (files is! List || files.isEmpty) return null;
+    if (files is! List || files.isEmpty) {
+      _cachedFileId = null;
+      return null;
+    }
     final candidates = <Map<String, dynamic>>[];
     for (final raw in files) {
       if (raw is! Map) continue;
@@ -404,7 +443,10 @@ class GoogleDriveService {
       if (pickString(map, ['id']).trim().isEmpty) continue;
       candidates.add(map);
     }
-    if (candidates.isEmpty) return null;
+    if (candidates.isEmpty) {
+      _cachedFileId = null;
+      return null;
+    }
     // Prefer the newest file even if the server ignores orderBy.
     candidates.sort((a, b) {
       final dateA = parseDate(pickValue(a, ['modifiedTime']));
@@ -415,7 +457,9 @@ class GoogleDriveService {
       return dateB.compareTo(dateA);
     });
     final map = candidates.first;
-    return _DriveFile(pickString(map, ['id']).trim(), map);
+    final foundId = pickString(map, ['id']).trim();
+    _cachedFileId = foundId;
+    return _DriveFile(foundId, map);
   }
 
   Future<void> _ensureInitialized({
@@ -460,6 +504,8 @@ class GoogleDriveService {
     if (authHeadersProvider != null) {
       try {
         return await authHeadersProvider!(interactive: interactive);
+      } on DriveSyncException {
+        rethrow;
       } catch (error) {
         throw DriveSyncException(_describeError(error));
       }
@@ -573,22 +619,47 @@ class GoogleDriveService {
   }
 
   Future<http.Response> _request(Future<http.Response> Function() send) async {
-    try {
-      return await send().timeout(const Duration(seconds: 30));
-    } on TimeoutException {
-      throw DriveSyncException(
-        'Google Drive took too long to respond. Check your connection.',
-      );
-    } on http.ClientException {
-      throw DriveSyncException(
-        'Could not reach Google Drive. Check your internet connection.',
-      );
-    } catch (error) {
-      if (error is DriveSyncException) rethrow;
-      throw DriveSyncException(
-        'Could not reach Google Drive. Check your internet connection.',
-      );
+    const delays = [Duration(milliseconds: 400), Duration(milliseconds: 1200)];
+    for (var attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        final response = await send().timeout(const Duration(seconds: 30));
+        final retryable =
+            response.statusCode == 429 ||
+            response.statusCode == 500 ||
+            response.statusCode == 502 ||
+            response.statusCode == 503 ||
+            response.statusCode == 504;
+        if (retryable && attempt < delays.length) {
+          await Future<void>.delayed(delays[attempt]);
+          continue;
+        }
+        return response;
+      } on TimeoutException {
+        if (attempt < delays.length) {
+          await Future<void>.delayed(delays[attempt]);
+          continue;
+        }
+        throw DriveSyncException(
+          'Google Drive took too long to respond. Check your connection.',
+        );
+      } on http.ClientException {
+        if (attempt < delays.length) {
+          await Future<void>.delayed(delays[attempt]);
+          continue;
+        }
+        throw DriveSyncException(
+          'Could not reach Google Drive. Check your internet connection.',
+        );
+      } catch (error) {
+        if (error is DriveSyncException) rethrow;
+        throw DriveSyncException(
+          'Could not reach Google Drive. Check your internet connection.',
+        );
+      }
     }
+    throw DriveSyncException(
+      'Could not reach Google Drive. Check your internet connection.',
+    );
   }
 
   void _ensureOk(http.Response response, {required String action}) {
