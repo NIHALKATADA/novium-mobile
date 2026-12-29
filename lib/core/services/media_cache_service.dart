@@ -1,6 +1,20 @@
 import 'media_cache_stub.dart'
     if (dart.library.io) 'media_cache_io.dart' as impl;
 
+class MediaCacheStats {
+  const MediaCacheStats({
+    this.mediaBytes = 0,
+    this.networkBytes = 0,
+    this.fileCount = 0,
+  });
+
+  final int mediaBytes;
+  final int networkBytes;
+  final int fileCount;
+
+  int get totalBytes => mediaBytes + networkBytes;
+}
+
 /// Persistent on-disk media cache for both:
 /// 1. Externalized `data:image/...` URIs synced from desktop Novium (stored as
 ///    compact `novium-media://<hash>.<ext>` references so library JSON stays
@@ -51,4 +65,16 @@ abstract class MediaCacheService {
 
   /// Best-effort cache pruning to keep disk usage bounded.
   Future<void> pruneIfNeeded();
+
+  /// Returns current on-disk media and network image cache usage.
+  Future<MediaCacheStats> getStats();
+
+  /// Deletes cached `https://` images so they can be freshly re-fetched.
+  Future<void> clearNetworkCache();
+
+  /// Deletes both cached network images and externalized local media files.
+  Future<void> clearAllCache();
+
+  /// Removes `novium-media://` files that are no longer referenced by any game.
+  Future<void> pruneUnreferencedMedia(Set<String> activeMediaRefs);
 }

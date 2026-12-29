@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/game.dart';
@@ -82,6 +84,8 @@ class LibraryPage extends StatefulWidget {
 
 class _LibraryPageState extends State<LibraryPage> {
   final _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  String _debouncedQuery = '';
   _StatusFilter _status = _StatusFilter.all;
   GamePlatform? _platform;
   _LibrarySort _sort = _LibrarySort.recentlyPlayed;
@@ -96,12 +100,33 @@ class _LibraryPageState extends State<LibraryPage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    final trimmed = value.trim().toLowerCase();
+    if (trimmed.isEmpty) {
+      if (_debouncedQuery.isNotEmpty) {
+        setState(() => _debouncedQuery = '');
+      } else {
+        setState(() {});
+      }
+      return;
+    }
+    // Keep clear button icon responsive while debouncing full grid filtering.
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      if (_debouncedQuery != trimmed) {
+        setState(() => _debouncedQuery = trimmed);
+      }
+    });
+  }
+
   List<Game> _applyFilters(List<Game> games) {
-    final query = _searchController.text.trim().toLowerCase();
+    final query = _debouncedQuery;
     if (identical(_cachedGamesRef, games) &&
         _cachedQuery == query &&
         _cachedStatus == _status &&
@@ -187,12 +212,15 @@ class _LibraryPageState extends State<LibraryPage> {
   bool get _hasActiveFilters =>
       _status != _StatusFilter.all ||
       _platform != null ||
+      _debouncedQuery.isNotEmpty ||
       _searchController.text.trim().isNotEmpty;
 
   void _clearFilters() {
+    _searchDebounce?.cancel();
     setState(() {
       _status = _StatusFilter.all;
       _platform = null;
+      _debouncedQuery = '';
       _searchController.clear();
     });
   }
@@ -336,18 +364,20 @@ class _LibraryPageState extends State<LibraryPage> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _searchController,
-                      onChanged: (_) => setState(() {}),
+                      onChanged: _onSearchChanged,
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
                         hintText: 'Search games, tags, platforms...',
                         prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                        suffixIcon: _searchController.text.isNotEmpty
+                        suffixIcon: _searchController.text.isNotEmpty ||
+                                _debouncedQuery.isNotEmpty
                             ? IconButton(
                                 tooltip: 'Clear search',
                                 icon: const Icon(Icons.close_rounded, size: 18),
                                 onPressed: () {
+                                  _searchDebounce?.cancel();
                                   _searchController.clear();
-                                  setState(() {});
+                                  setState(() => _debouncedQuery = '');
                                 },
                               )
                             : null,

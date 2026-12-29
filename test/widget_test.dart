@@ -72,8 +72,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Library'), findsWidgets);
 
-    // Search narrows results.
+    // Search narrows results (after debounce).
     await tester.enterText(find.byType(TextField).first, 'Hades');
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
     final libraryHades = find.descendant(
       of: find.byType(LibraryPage),
@@ -91,7 +92,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(GameDetailPage), findsOneWidget);
     expect(find.text('Achievement progress'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Escaped the Underworld'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Escaped the Underworld'), findsOneWidget);
+
+    // Achievement search inside detail filters cleanly.
+    final achSearch = find.descendant(
+      of: find.byType(GameDetailPage),
+      matching: find.byType(TextField),
+    );
+    expect(achSearch, findsOneWidget);
+    await tester.enterText(achSearch, 'Reunion');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('The Family Reunion'), findsOneWidget);
+    expect(find.text('Escaped the Underworld'), findsNothing);
+    await tester.tap(find.byTooltip('Clear achievement search'));
+    await tester.pumpAndSettle();
 
     final before = store.gameById('demo_hades')!.unlockedAchievements;
     await tester.scrollUntilVisible(

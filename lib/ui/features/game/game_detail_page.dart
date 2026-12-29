@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,10 +30,33 @@ class GameDetailPage extends StatefulWidget {
 }
 
 class _GameDetailPageState extends State<GameDetailPage> {
+  final _achSearchController = TextEditingController();
+  Timer? _achSearchDebounce;
+  String _achQuery = '';
   _AchievementFilter _filter = _AchievementFilter.all;
   bool _revealHidden = false;
   bool _sortRarest = false;
   String _refreshStatus = '';
+
+  @override
+  void dispose() {
+    _achSearchDebounce?.cancel();
+    _achSearchController.dispose();
+    super.dispose();
+  }
+
+  void _onAchSearchChanged(String raw) {
+    _achSearchDebounce?.cancel();
+    final trimmed = raw.trim().toLowerCase();
+    if (trimmed.isEmpty) {
+      if (_achQuery.isNotEmpty) setState(() => _achQuery = '');
+      return;
+    }
+    _achSearchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted || _achQuery == trimmed) return;
+      setState(() => _achQuery = trimmed);
+    });
+  }
 
   Future<void> _toggleFinished(Game game) async {
     HapticFeedback.lightImpact();
@@ -167,13 +192,23 @@ class _GameDetailPageState extends State<GameDetailPage> {
         .where((a) => a.hidden && !a.unlocked)
         .length;
     final hasRarity = achievements.any((a) => a.rarityPercent != null);
-    final filteredAchievements = switch (_filter) {
+    final baseFiltered = switch (_filter) {
       _AchievementFilter.all => [...achievements],
       _AchievementFilter.unlocked =>
         achievements.where((a) => a.unlocked).toList(),
       _AchievementFilter.locked =>
         achievements.where((a) => !a.unlocked).toList(),
     };
+    final filteredAchievements = _achQuery.isEmpty
+        ? baseFiltered
+        : baseFiltered.where((a) {
+            final isHidden = a.hidden && !a.unlocked && !_revealHidden;
+            if (isHidden) {
+              return 'hidden achievement'.contains(_achQuery);
+            }
+            return a.name.toLowerCase().contains(_achQuery) ||
+                a.description.toLowerCase().contains(_achQuery);
+          }).toList();
     if (_sortRarest && hasRarity) {
       filteredAchievements.sort((a, b) {
         final ra = a.rarityPercent ?? 999.0;
@@ -184,9 +219,39 @@ class _GameDetailPageState extends State<GameDetailPage> {
 
     return Scaffold(
       backgroundColor: palette.bg,
-      body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
+      body: RefreshIndicator(
+        color: palette.accent,
+        backgroundColor: palette.surfaceHigh,
+        onRefresh: () async {
+          if (canRefresh) {
+            await _refresh(game);
+            return;
+          }
+          if (!store.driveConnected) {
+            if (context.mounted) {
+              showNoviumToast(
+                context,
+                'Connect Google Drive in Account to refresh.',
+              );
+            }
+            return;
+          }
+          try {
+            final message = await store.refreshFromDrive();
+            if (context.mounted) {
+              showNoviumToast(context, message, success: true);
+            }
+          } catch (error) {
+            if (context.mounted) {
+              showNoviumToast(context, store.describeError(error));
+            }
+          }
+        },
+        child: CustomScrollView(
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
+          slivers: [
           SliverAppBar(
             expandedHeight: 210,
             pinned: true,
@@ -411,6 +476,32 @@ class _GameDetailPageState extends State<GameDetailPage> {
                     ),
                   ),
                   if (achievements.isNotEmpty) ...[
+                    if (achievements.length >= 6) ...[
+                      TextField(
+                        controller: _achSearchController,
+                        onChanged: _onAchSearchChanged,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Search ${achievements.length} achievements...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                          suffixIcon: _achSearchController.text.isNotEmpty
+                              ? IconButton(
+                                  tooltip: 'Clear achievement search',
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 17,
+                                  ),
+                                  onPressed: () {
+                                    _achSearchDebounce?.cancel();
+                                    _achSearchController.clear();
+                                    setState(() => _achQuery = '');
+                                  },
+                                )
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       physics: const BouncingScrollPhysics(),
@@ -499,9 +590,11 @@ class _GameDetailPageState extends State<GameDetailPage> {
                       padding: const EdgeInsets.symmetric(vertical: 24),
                       child: Center(
                         child: Text(
-                          _filter == _AchievementFilter.unlocked
-                              ? 'No achievements unlocked yet.'
-                              : 'Every achievement is unlocked.',
+                          _achQuery.isNotEmpty
+                              ? 'No achievements match "$_achQuery".'
+                              : (_filter == _AchievementFilter.unlocked
+                                    ? 'No achievements unlocked yet.'
+                                    : 'Every achievement is unlocked.'),
                           textAlign: TextAlign.center,
                           style: context.texts.bodySmall?.copyWith(
                             color: palette.textMuted,
@@ -556,6 +649,7 @@ class _GameDetailPageState extends State<GameDetailPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

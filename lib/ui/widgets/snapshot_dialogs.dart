@@ -1,16 +1,69 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
+import 'dart:convert';
 
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/services/snapshot_file_service.dart';
 import '../../core/state/app_store.dart';
 import '../../core/state/store_scope.dart';
 import '../../core/theme/novium_theme.dart';
 import 'gradient_button.dart';
 import 'novium_toast.dart';
 
+const int _maxPreviewChars = 2400;
+const int _maxSafeClipboardBytes = 350 * 1024;
+
+String _formatSnapshotSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+}
+
+String _stripEmbeddedImagesForClipboard(String rawJson) {
+  try {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map<String, dynamic>) return rawJson;
+    final games = decoded['games'];
+    if (games is List) {
+      for (final rawGame in games) {
+        if (rawGame is! Map<String, dynamic>) continue;
+        final cover = rawGame['coverUrl'];
+        if (cover is String && cover.startsWith('data:image/')) {
+          rawGame['coverUrl'] = null;
+        }
+        final achievements = rawGame['achievements'];
+        if (achievements is List) {
+          for (final rawAch in achievements) {
+            if (rawAch is! Map<String, dynamic>) continue;
+            final icon = rawAch['iconUrl'];
+            if (icon is String && icon.startsWith('data:image/')) {
+              rawAch['iconUrl'] = null;
+            }
+          }
+        }
+      }
+    }
+    return const JsonEncoder.withIndent('  ').convert(decoded);
+  } catch (_) {
+    return rawJson;
+  }
+}
+
 Future<void> showExportSnapshotDialog(BuildContext context) async {
   final store = StoreScope.of(context);
-  final json = store.exportSnapshotJson();
+  final json = await store.exportSnapshotJsonAsync();
   if (!context.mounted) return;
+  final byteCount = utf8.encode(json).length;
+  final isTruncated = json.length > _maxPreviewChars;
+  final preview = isTruncated
+      ? '${json.substring(0, _maxPreviewChars)}\n\n... (${_formatSnapshotSize(byteCount)} total — save as .json file for the complete snapshot)'
+      : json;
+  final canSaveFile = SnapshotFileService.isSupported;
+  final today = DateTime.now().toIso8601String().split('T').first;
+  final defaultFileName = 'novium-snapshot-$today.json';
+
   await showDialog<void>(
     context: context,
     builder: (dialogContext) {
@@ -31,7 +84,7 @@ Future<void> showExportSnapshotDialog(BuildContext context) async {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Novium sync JSON with a desktop-compatible block (configs, achievement caches, playtime totals and dashboard summary). API keys are omitted.',
+                'Novium sync JSON (${_formatSnapshotSize(byteCount)}) with a desktop-compatible block. API keys are omitted.',
                 style: dialogContext.texts.bodySmall?.copyWith(
                   color: palette.textSecondary,
                   height: 1.4,
@@ -41,7 +94,7 @@ Future<void> showExportSnapshotDialog(BuildContext context) async {
               Container(
                 constraints: const BoxConstraints(
                   minHeight: 140,
-                  maxHeight: 300,
+                  maxHeight: 260,
                 ),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
@@ -51,7 +104,7 @@ Future<void> showExportSnapshotDialog(BuildContext context) async {
                 ),
                 child: SingleChildScrollView(
                   child: SelectableText(
-                    json,
+                    preview,
                     style: const TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 11.5,
@@ -69,20 +122,60 @@ Future<void> showExportSnapshotDialog(BuildContext context) async {
             child: const Text('Close'),
           ),
           NoviumButton(
-            label: 'Copy JSON',
+            label: byteCount > _maxSafeClipboardBytes
+                ? 'Copy compact'
+                : 'Copy JSON',
             icon: Icons.copy_rounded,
             compact: true,
+            variant: canSaveFile
+                ? NoviumButtonVariant.secondary
+                : NoviumButtonVariant.primary,
             onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: json));
+              final textToCopy = byteCount > _maxSafeClipboardBytes
+                  ? _stripEmbeddedImagesForClipboard(json)
+                  : json;
+              await Clipboard.setData(ClipboardData(text: textToCopy));
               if (context.mounted) {
                 showNoviumToast(
                   context,
-                  'Snapshot copied to clipboard.',
+                  byteCount > _maxSafeClipboardBytes
+                      ? 'Compact JSON copied (use Save .json file to include embedded covers).'
+                      : 'Snapshot copied to clipboard.',
                   success: true,
                 );
               }
             },
           ),
+          if (canSaveFile)
+            NoviumButton(
+              label: 'Save .json file',
+              icon: Icons.save_alt_rounded,
+              compact: true,
+              onPressed: () async {
+                try {
+                  final saved = await SnapshotFileService.saveJsonFile(
+                    fileName: defaultFileName,
+                    content: json,
+                  );
+                  if (saved && context.mounted) {
+                    Navigator.of(dialogContext).pop();
+                    showNoviumToast(
+                      context,
+                      'Saved $defaultFileName.',
+                      success: true,
+                    );
+                  }
+                } catch (error) {
+                  if (context.mounted) {
+                    showNoviumToast(
+                      context,
+                      'Could not save snapshot file: $error',
+                      error: true,
+                    );
+                  }
+                }
+              },
+            ),
         ],
       );
     },
@@ -148,11 +241,37 @@ class _ImportSnapshotDialogState extends State<_ImportSnapshotDialog> {
     });
   }
 
+  Future<void> _pickAndImportFile() async {
+    if (_busy) return;
+    final store = StoreScope.of(context);
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final raw = await SnapshotFileService.pickJsonFile();
+      if (!mounted) return;
+      if (raw == null || raw.trim().isEmpty) {
+        setState(() => _busy = false);
+        return;
+      }
+      final summary = await store.importSnapshotJson(raw, merge: _merge);
+      if (mounted) Navigator.of(context).pop(summary);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = store.describeError(error);
+        });
+      }
+    }
+  }
+
   Future<void> _import() async {
     if (_busy) return;
     final store = StoreScope.of(context);
     if (_controller.text.trim().isEmpty) {
-      setState(() => _error = 'Paste a snapshot JSON first.');
+      setState(() => _error = 'Paste a snapshot JSON or pick a .json file.');
       return;
     }
     setState(() {
@@ -178,6 +297,7 @@ class _ImportSnapshotDialogState extends State<_ImportSnapshotDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final canPickFile = SnapshotFileService.isSupported;
     return AlertDialog(
       title: Row(
         children: [
@@ -194,17 +314,29 @@ class _ImportSnapshotDialogState extends State<_ImportSnapshotDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Paste a Novium sync snapshot, a desktop dashboard-summary.json, or a combined desktop export bundle.',
+                canPickFile
+                    ? 'Pick a Novium .json snapshot file from your device or paste snapshot JSON below.'
+                    : 'Paste a Novium sync snapshot, a desktop dashboard-summary.json, or a combined desktop export bundle.',
                 style: context.texts.bodySmall?.copyWith(
                   color: palette.textSecondary,
                   height: 1.4,
                 ),
               ),
+              if (canPickFile) ...[
+                const SizedBox(height: 12),
+                NoviumButton(
+                  label: 'Pick .json file',
+                  icon: Icons.folder_open_rounded,
+                  compact: true,
+                  loading: _busy,
+                  onPressed: _busy ? null : _pickAndImportFile,
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _controller,
-                maxLines: 9,
-                minLines: 6,
+                maxLines: 8,
+                minLines: 5,
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                 decoration: InputDecoration(
                   hintText:

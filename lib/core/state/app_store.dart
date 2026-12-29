@@ -736,10 +736,30 @@ class AppStore extends ChangeNotifier {
     _scheduleAutoPush();
   }
 
+  Set<String> _activeMediaRefs() {
+    final refs = <String>{};
+    for (final game in _games) {
+      final cover = game.coverUrl?.trim();
+      if (cover != null && cover.startsWith(MediaCacheService.schemePrefix)) {
+        refs.add(cover);
+      }
+      for (final ach in game.achievements) {
+        final icon = ach.iconUrl?.trim();
+        if (icon != null && icon.startsWith(MediaCacheService.schemePrefix)) {
+          refs.add(icon);
+        }
+      }
+    }
+    return refs;
+  }
+
   Future<void> deleteGame(String id) async {
     _setGames(_games.where((game) => game.id != id).toList());
     notifyListeners();
     await _saveGames();
+    if (mediaCache.isSupported) {
+      unawaited(mediaCache.pruneUnreferencedMedia(_activeMediaRefs()));
+    }
     _scheduleAutoPush();
   }
 
@@ -1678,6 +1698,42 @@ class AppStore extends ChangeNotifier {
   String exportSnapshotJson() =>
       snapshotCodec.encode(games: _games, accounts: _accounts);
 
+  /// Exports a portable JSON snapshot, re-inlining any `novium-media://` disk
+  /// references back into `data:image/...` URIs so the file works on another
+  /// device or desktop Novium.
+  Future<String> exportSnapshotJsonAsync() async {
+    if (!mediaCache.isSupported) {
+      return exportSnapshotJson();
+    }
+    final portableGames = <Game>[];
+    for (final game in _games) {
+      var cover = game.coverUrl;
+      if (cover != null && cover.startsWith(MediaCacheService.schemePrefix)) {
+        cover = await mediaCache.inlineMediaRef(cover) ?? cover;
+      }
+      var anyAchChanged = false;
+      final portableAchs = <Achievement>[];
+      for (final ach in game.achievements) {
+        final icon = ach.iconUrl;
+        if (icon != null && icon.startsWith(MediaCacheService.schemePrefix)) {
+          final inlined = await mediaCache.inlineMediaRef(icon);
+          if (inlined != null && inlined != icon) {
+            portableAchs.add(ach.copyWith(iconUrl: inlined));
+            anyAchChanged = true;
+            continue;
+          }
+        }
+        portableAchs.add(ach);
+      }
+      portableGames.add(
+        (cover != game.coverUrl || anyAchChanged)
+            ? game.copyWith(coverUrl: cover, achievements: portableAchs)
+            : game,
+      );
+    }
+    return snapshotCodec.encode(games: portableGames, accounts: _accounts);
+  }
+
   Future<ImportSummary> importSnapshotJson(
     String raw, {
     bool merge = true,
@@ -2283,6 +2339,9 @@ class AppStore extends ChangeNotifier {
     await _saveGames(immediate: true);
     await _saveAccounts();
     await _saveSettings();
+    if (mediaCache.isSupported) {
+      await mediaCache.clearAllCache();
+    }
   }
 
   List<Game> _buildDemoGames(DateTime now) {

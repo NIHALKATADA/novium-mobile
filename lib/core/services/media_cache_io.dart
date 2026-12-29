@@ -241,6 +241,84 @@ class IoMediaCacheService implements MediaCacheService {
     } catch (_) {}
   }
 
+  @override
+  Future<MediaCacheStats> getStats() async {
+    var mediaBytes = 0;
+    var networkBytes = 0;
+    var count = 0;
+    try {
+      await for (final entity in _mediaDir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final stat = await entity.stat();
+        mediaBytes += stat.size;
+        count++;
+      }
+    } catch (_) {}
+    try {
+      await for (final entity in _networkDir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final stat = await entity.stat();
+        networkBytes += stat.size;
+        count++;
+      }
+    } catch (_) {}
+    return MediaCacheStats(
+      mediaBytes: mediaBytes,
+      networkBytes: networkBytes,
+      fileCount: count,
+    );
+  }
+
+  @override
+  Future<void> clearNetworkCache() async {
+    try {
+      await for (final entity in _networkDir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    } catch (_) {}
+    _knownNetworkFiles.clear();
+  }
+
+  @override
+  Future<void> clearAllCache() async {
+    await clearNetworkCache();
+    try {
+      await for (final entity in _mediaDir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    } catch (_) {}
+    _knownMediaFiles.clear();
+  }
+
+  @override
+  Future<void> pruneUnreferencedMedia(Set<String> activeMediaRefs) async {
+    final keepNames = <String>{};
+    for (final ref in activeMediaRefs) {
+      final trimmed = ref.trim();
+      if (trimmed.startsWith(MediaCacheService.schemePrefix)) {
+        keepNames.add(trimmed.substring(MediaCacheService.schemePrefix.length));
+      }
+    }
+    try {
+      await for (final entity in _mediaDir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = _basename(entity.path);
+        if (!keepNames.contains(name)) {
+          try {
+            await entity.delete();
+            _knownMediaFiles.remove(name);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
   String _basename(String path) {
     final idx = path.lastIndexOf(Platform.pathSeparator);
     return idx < 0 ? path : path.substring(idx + 1);

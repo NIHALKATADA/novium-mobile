@@ -21,6 +21,18 @@ class NoopMediaCacheService implements MediaCacheService {
 
   @override
   Future<void> pruneIfNeeded() async {}
+
+  @override
+  Future<MediaCacheStats> getStats() async => const MediaCacheStats();
+
+  @override
+  Future<void> clearNetworkCache() async {}
+
+  @override
+  Future<void> clearAllCache() async {}
+
+  @override
+  Future<void> pruneUnreferencedMedia(Set<String> activeMediaRefs) async {}
 }
 
 MediaCacheService createNoopMediaCache() => NoopMediaCacheService();

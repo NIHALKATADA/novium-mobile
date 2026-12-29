@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/services/media_cache_service.dart';
 import '../../../core/state/store_scope.dart';
 import '../../../core/theme/novium_theme.dart';
 import '../../widgets/gradient_button.dart';
@@ -10,8 +11,53 @@ import '../../widgets/page_heading.dart';
 import '../../widgets/snapshot_dialogs.dart';
 import '../cloud/google_drive_panel.dart';
 
-class SettingsPage extends StatelessWidget {
+String _formatBytes(int bytes) {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  MediaCacheStats? _cacheStats;
+  bool _clearingCache = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshCacheStats();
+  }
+
+  Future<void> _refreshCacheStats() async {
+    if (!MediaCacheService.instance.isSupported) return;
+    final stats = await MediaCacheService.instance.getStats();
+    if (!mounted) return;
+    setState(() => _cacheStats = stats);
+  }
+
+  Future<void> _clearImageCache() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      await MediaCacheService.instance.clearNetworkCache();
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      await _refreshCacheStats();
+      if (!mounted) return;
+      showNoviumToast(context, 'Cached network images cleared.', success: true);
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
+  }
 
   Future<void> _clearLibrary(BuildContext context) async {
     final store = StoreScope.of(context);
@@ -40,6 +86,7 @@ class SettingsPage extends StatelessWidget {
     );
     if (confirmed != true || !context.mounted) return;
     await store.clearLibrary();
+    await _refreshCacheStats();
     if (!context.mounted) return;
     showNoviumToast(context, 'Local library cleared.');
   }
@@ -162,7 +209,7 @@ class SettingsPage extends StatelessWidget {
                         NoviumActionTile(
                           icon: Icons.ios_share_rounded,
                           title: 'Export JSON snapshot',
-                          subtitle: 'Copy mobile + desktop-compatible JSON',
+                          subtitle: 'Save or copy mobile + desktop-compatible JSON',
                           onTap: () => showExportSnapshotDialog(context),
                         ),
                         Divider(color: palette.border, height: 1),
@@ -170,9 +217,26 @@ class SettingsPage extends StatelessWidget {
                           icon: Icons.file_download_outlined,
                           title: 'Import snapshot',
                           subtitle:
-                              'Merge or replace from Novium / desktop JSON',
+                              'Pick a file or paste Novium / desktop JSON',
                           onTap: () => showImportSnapshotDialog(context),
                         ),
+                        if (MediaCacheService.instance.isSupported) ...[
+                          Divider(color: palette.border, height: 1),
+                          NoviumActionTile(
+                            icon: Icons.cleaning_services_outlined,
+                            title: 'Clear image cache',
+                            subtitle: _clearingCache
+                                ? 'Clearing cached images...'
+                                : (_cacheStats == null
+                                      ? 'Calculating disk cache...'
+                                      : (_cacheStats!.totalBytes == 0
+                                            ? 'No cached images on disk'
+                                            : '${_formatBytes(_cacheStats!.totalBytes)} on disk (${_formatBytes(_cacheStats!.networkBytes)} clearable)')),
+                            onTap: () {
+                              if (!_clearingCache) _clearImageCache();
+                            },
+                          ),
+                        ],
                         Divider(color: palette.border, height: 1),
                         NoviumActionTile(
                           icon: Icons.sports_esports_outlined,
